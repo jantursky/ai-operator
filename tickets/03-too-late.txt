@@ -1,0 +1,4 @@
+From: sofia@example.com
+Expect: reject/window_expired
+
+I want to return the rain jacket from order 1044. It just doesn't suit me.

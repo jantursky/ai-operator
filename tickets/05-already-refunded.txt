@@ -1,0 +1,4 @@
+From: mia@example.com
+Expect: reject/already_refunded
+
+Please refund the gloves from order 1046.

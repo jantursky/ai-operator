@@ -1,0 +1,155 @@
+"""Shop operations and business rules. Everything that touches money is decided here."""
+
+import sqlite3
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+from .db import connect
+
+RETURN_WINDOW_DAYS = 14
+# Cumulative per order, so splitting a return into several requests cannot bypass it.
+AUTO_REFUND_LIMIT_CENTS = 20_000
+
+
+class ShopError(Exception):
+    pass
+
+
+def _owned_order(conn: sqlite3.Connection, order_id: int, email: str) -> sqlite3.Row:
+    row = conn.execute(
+        """SELECT o.id, o.created_on FROM orders o JOIN customers c ON c.id = o.customer_id
+           WHERE o.id = ? AND c.email = ?""",
+        (order_id, email.strip().lower()),
+    ).fetchone()
+    if row is None:
+        # Same answer for "does not exist" and "belongs to someone else".
+        raise ShopError("order_not_found")
+    return row
+
+
+def get_order(path: Path, order_id: int, email: str) -> dict[str, Any]:
+    with connect(path) as conn:
+        order = _owned_order(conn, order_id, email)
+        items = conn.execute(
+            """SELECT i.id, i.name, i.price_cents,
+                      EXISTS (SELECT 1 FROM refund_items r WHERE r.order_item_id = i.id) AS refunded
+               FROM order_items i WHERE i.order_id = ? ORDER BY i.id""",
+            (order_id,),
+        ).fetchall()
+        return {
+            "order_id": order_id,
+            "created_on": order["created_on"],
+            "items": [{**dict(i), "refunded": bool(i["refunded"])} for i in items],
+        }
+
+
+def get_shipment(path: Path, order_id: int, email: str) -> dict[str, Any]:
+    with connect(path) as conn:
+        _owned_order(conn, order_id, email)
+        row = conn.execute(
+            "SELECT status, carrier, delivered_on FROM shipments WHERE order_id = ?",
+            (order_id,),
+        ).fetchone()
+        return dict(row)
+
+
+def _evaluate(
+    conn: sqlite3.Connection, order_id: int, item_ids: list[int], email: str, today: date
+) -> dict[str, Any]:
+    _owned_order(conn, order_id, email)
+    ids = sorted(set(item_ids))
+    if not ids:
+        raise ShopError("no_items")
+    marks = ",".join("?" * len(ids))
+    items = conn.execute(
+        f"SELECT id, price_cents FROM order_items WHERE order_id = ? AND id IN ({marks})",
+        (order_id, *ids),
+    ).fetchall()
+    if len(items) != len(ids):
+        raise ShopError("item_not_in_order")
+
+    amount = sum(i["price_cents"] for i in items)
+
+    def verdict(value: str, reason: str) -> dict[str, Any]:
+        return {"verdict": value, "reason": reason, "amount_cents": amount}
+
+    if conn.execute(
+        f"SELECT 1 FROM refund_items WHERE order_item_id IN ({marks})", ids
+    ).fetchone():
+        return verdict("reject", "already_refunded")
+
+    shipment = conn.execute(
+        "SELECT status, delivered_on FROM shipments WHERE order_id = ?", (order_id,)
+    ).fetchone()
+    if shipment["status"] != "delivered":
+        return verdict("reject", "not_delivered")
+
+    deadline = date.fromisoformat(shipment["delivered_on"]) + timedelta(days=RETURN_WINDOW_DAYS)
+    if today > deadline:
+        return verdict("reject", "window_expired")
+
+    (already,) = conn.execute(
+        "SELECT COALESCE(SUM(amount_cents), 0) FROM refunds WHERE order_id = ?", (order_id,)
+    ).fetchone()
+    if already + amount > AUTO_REFUND_LIMIT_CENTS:
+        return verdict("escalate", "over_auto_limit")
+
+    return verdict("eligible", "within_return_window")
+
+
+def check_return_eligibility(
+    path: Path, order_id: int, item_ids: list[int], email: str, today: date | None = None
+) -> dict[str, Any]:
+    with connect(path) as conn:
+        return _evaluate(conn, order_id, item_ids, email, today or date.today())
+
+
+def create_refund(
+    path: Path,
+    order_id: int,
+    item_ids: list[int],
+    email: str,
+    idempotency_key: str,
+    today: date | None = None,
+) -> dict[str, Any]:
+    ids = sorted(set(item_ids))
+    with connect(path) as conn:
+        # Take the write lock first: rules are re-checked and the refund written atomically.
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _owned_order(conn, order_id, email)
+            existing = conn.execute(
+                "SELECT id, order_id, amount_cents FROM refunds WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+            if existing:
+                stored = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT order_item_id FROM refund_items WHERE refund_id = ? ORDER BY 1",
+                        (existing["id"],),
+                    )
+                ]
+                if existing["order_id"] != order_id or stored != ids:
+                    raise ShopError("idempotency_key_reused")
+                conn.execute("ROLLBACK")
+                return {"refund_id": existing["id"], "amount_cents": existing["amount_cents"]}
+
+            result = _evaluate(conn, order_id, ids, email, today or date.today())
+            if result["verdict"] != "eligible":
+                raise ShopError(result["reason"])
+
+            refund_id = conn.execute(
+                "INSERT INTO refunds (order_id, amount_cents, idempotency_key) VALUES (?, ?, ?)",
+                (order_id, result["amount_cents"], idempotency_key),
+            ).lastrowid
+            conn.executemany(
+                "INSERT INTO refund_items VALUES (?, ?)", [(refund_id, i) for i in ids]
+            )
+            conn.execute("COMMIT")
+            return {"refund_id": refund_id, "amount_cents": result["amount_cents"]}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise

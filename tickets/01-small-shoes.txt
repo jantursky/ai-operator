@@ -1,0 +1,4 @@
+From: emma@example.com
+Expect: refund/within_return_window
+
+Hi, the shoes from order 1042 are too small. I'd like to return them and get my money back.

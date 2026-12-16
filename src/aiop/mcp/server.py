@@ -1,0 +1,55 @@
+"""MCP server over the fake e-shop (stdio).
+
+Every tool takes `customer_email`: the verified sender of the ticket, supplied by the
+calling application and never by a model. Orders of other customers are invisible.
+"""
+
+from collections.abc import Callable
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP
+
+from aiop.shop import service
+from aiop.shop.db import db_path
+
+server = FastMCP("aiop-shop", log_level="WARNING")
+
+
+def _call(fn: Callable[..., dict[str, Any]], *args: Any) -> dict[str, Any]:
+    # Business errors are data for the caller; anything else surfaces as a tool error.
+    try:
+        return fn(db_path(), *args)
+    except service.ShopError as e:
+        return {"error": str(e)}
+
+
+@server.tool()
+def get_order(order_id: int, customer_email: str) -> dict[str, Any]:
+    """Get an order with its items. Prices are in euro cents."""
+    return _call(service.get_order, order_id, customer_email)
+
+
+@server.tool()
+def get_shipment(order_id: int, customer_email: str) -> dict[str, Any]:
+    """Get shipment status and delivery date of an order."""
+    return _call(service.get_shipment, order_id, customer_email)
+
+
+@server.tool()
+def check_return_eligibility(
+    order_id: int, item_ids: list[int], customer_email: str
+) -> dict[str, Any]:
+    """Check whether the given items can be refunded. Read-only."""
+    return _call(service.check_return_eligibility, order_id, item_ids, customer_email)
+
+
+@server.tool()
+def create_refund(
+    order_id: int, item_ids: list[int], customer_email: str, idempotency_key: str
+) -> dict[str, Any]:
+    """Refund the given items. The amount is computed and all rules re-checked by the shop."""
+    return _call(service.create_refund, order_id, item_ids, customer_email, idempotency_key)
+
+
+if __name__ == "__main__":
+    server.run()
