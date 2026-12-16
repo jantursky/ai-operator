@@ -56,9 +56,9 @@ onUnmounted(() => window.clearInterval(timer))
   <div class="shell">
     <nav class="topbar">
       <span class="brand">
-        <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-          <rect x="4" y="4" width="10" height="10" rx="2.5" transform="rotate(45 9 9)" fill="#ff6363" />
-          <path d="M6.4 9.1l1.8 1.8 3.5-3.6" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        <svg width="22" height="22" viewBox="0 0 256 256" aria-hidden="true">
+          <path fill="#f1eee9" d="M12 197H61L152 76L141 59H116Z" />
+          <path fill="#ff6363" d="M153 134.5L173 108.2Q175 106 177 108.2L244 197H196Z" />
         </svg>
         AI operator
       </span>
