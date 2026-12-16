@@ -12,3 +12,5 @@ web/dist
 **/__pycache__
 **/.env*
 **/.DS_Store
+
+web/dist-demo

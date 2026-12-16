@@ -1,3 +1,5 @@
+import { demoApi } from './demo'
+
 export type TicketStatus = 'processing' | 'waiting' | 'done' | 'rejected' | 'failed' | 'error'
 
 export interface TicketSummary {
@@ -113,7 +115,7 @@ async function request<T>(path: string, body?: unknown, method = body ? 'POST' :
   return response.json()
 }
 
-export const api = {
+const httpApi = {
   list: () => request<TicketSummary[]>('/tickets'),
   rules: () => request<Rules>('/rules'),
   saveRules: (rules: Rules) => request<Rules>('/rules', rules, 'PUT'),
@@ -129,3 +131,8 @@ export const api = {
     request<TicketDetails>(`/tickets/${id}/items`, { version, item_ids }),
   retry: (id: string) => request<TicketDetails>(`/tickets/${id}/retry`, undefined, 'POST'),
 }
+
+export type Api = typeof httpApi
+
+export const demo = !!import.meta.env.VITE_DEMO
+export const api: Api = import.meta.env.VITE_DEMO ? demoApi : httpApi

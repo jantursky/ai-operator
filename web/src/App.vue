@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, type TicketSummary } from './api'
+import { api, demo, type TicketSummary } from './api'
 import Evals from './Evals.vue'
 import Rules from './Rules.vue'
 import StatusBadge from './StatusBadge.vue'
@@ -22,12 +22,14 @@ async function refresh() {
   try {
     tickets.value = await api.list()
     error.value = ''
+    if (demo && !route.value && tickets.value.length) go(tickets.value[0].id)
   } catch (e) {
     error.value = `Cannot load tickets: ${(e as Error).message}`
   }
 }
 
 async function loadSamples() {
+  if (demo) return location.reload()
   loadingSamples.value = true
   try {
     await api.loadSamples()
@@ -70,8 +72,15 @@ onUnmounted(() => window.clearInterval(timer))
         <button :class="{ active: view === 'evals' }" @click="go('evals')">Evals</button>
         <button :class="{ active: view === 'rules' }" @click="go('rules')">Rules</button>
       </div>
-      <button class="primary" :disabled="loadingSamples" @click="loadSamples">Load sample tickets</button>
+      <button :disabled="loadingSamples" @click="loadSamples">
+        {{ demo ? 'Reset demo' : 'Load sample tickets' }}
+      </button>
     </nav>
+
+    <p v-if="demo" class="demo-note">
+      Recorded runs of the real agent on a fake shop. Edit, approve or reject anything: nothing is sent,
+      and a reload starts over.
+    </p>
 
     <div v-if="view === 'inbox'" class="inbox">
       <aside class="panel list">

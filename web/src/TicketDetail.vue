@@ -90,7 +90,19 @@ const recalculate = () => act((v) => api.changeItems(props.id, v, itemIds.value)
 
 watch(() => props.status, load, { immediate: true })
 
-const usd = (value: number | null) => (value === null ? 'unknown' : `$${value.toFixed(4)}`)
+const usd = (value: number | null) => {
+  if (value === null) return 'unknown'
+  return value > 0 && value < 0.0001 ? '<$0.0001' : `$${value.toFixed(4)}`
+}
+const words = (value: string) => value.replaceAll('_', ' ')
+const outcome = computed(() => {
+  const t = ticket.value
+  if (!t?.outcome) return ''
+  const name = words(t.outcome)
+  return name[0].toUpperCase() + name.slice(1) + (t.outcome_reason ? ` · ${words(t.outcome_reason)}` : '')
+})
+const day = (iso: string) =>
+  new Date(`${iso}T00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`
 </script>
 
@@ -99,7 +111,7 @@ const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`
     <header>
       <div>
         <h2>{{ ticket.sender }}</h2>
-        <p class="meta">Received {{ ticket.received_on }}</p>
+        <p class="meta">Received {{ day(ticket.received_on) }}</p>
       </div>
       <StatusBadge :status="ticket.status" />
     </header>
@@ -119,7 +131,7 @@ const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`
     <section v-if="ticket.proposal" class="proposal">
       <h3>
         {{ pending ? 'Proposed by the agent' : 'Proposal' }}
-        <code v-if="ticket.outcome">{{ ticket.outcome }} / {{ ticket.outcome_reason }}</code>
+        <span v-if="outcome" class="outcome">{{ outcome }}</span>
       </h3>
 
       <p v-if="ticket.status === 'done'" class="notice success">
