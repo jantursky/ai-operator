@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from aiop import trace
+
 if TYPE_CHECKING:
     from psycopg_pool import AsyncConnectionPool
 
@@ -52,13 +54,16 @@ class Embedder(Protocol):
 
 class OpenAIEmbedder:
     def __init__(self) -> None:
-        from langchain_openai import OpenAIEmbeddings
+        from openai import AsyncOpenAI
 
         self.name = os.environ.get("AIOP_EMBEDDING_MODEL") or "text-embedding-3-small"
-        self._client = OpenAIEmbeddings(model=self.name, check_embedding_ctx_length=False)
+        self._client = AsyncOpenAI()
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        return await self._client.aembed_documents(list(texts))
+        with trace.span("embedding", "embed", self.name) as span:
+            response = await self._client.embeddings.create(model=self.name, input=list(texts))
+            span["input_tokens"] = response.usage.prompt_tokens
+        return [d.embedding for d in response.data]
 
 
 class Index(Protocol):

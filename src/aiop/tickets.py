@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import copy
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from psycopg_pool import AsyncConnectionPool
@@ -31,6 +32,7 @@ class Ticket:
     error: str | None = None
     steps: list[str] = field(default_factory=list)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    spans: list[dict[str, Any]] = field(default_factory=list)
 
 
 class TicketStore(Protocol):
@@ -40,6 +42,7 @@ class TicketStore(Protocol):
     async def update(
         self, id: str, status: TicketStatus, error: str | None, new_steps: list[str]
     ) -> None: ...
+    async def add_spans(self, id: str, spans: Sequence[dict[str, Any]]) -> None: ...
 
 
 class MemoryTicketStore:
@@ -63,9 +66,12 @@ class MemoryTicketStore:
         ticket.status, ticket.error = status, error
         ticket.steps.extend(new_steps)
 
+    async def add_spans(self, id: str, spans: Sequence[dict[str, Any]]) -> None:
+        self._items[id].spans.extend(spans)
+
 
 class PostgresTicketStore:
-    COLUMNS = "id, sender, message, received_on, status, error, steps, created_at"
+    COLUMNS = "id, sender, message, received_on, status, error, steps, created_at, spans"
 
     def __init__(self, pool: "AsyncConnectionPool") -> None:
         self._pool = pool
@@ -84,13 +90,26 @@ class PostgresTicketStore:
                     created_at  timestamptz NOT NULL
                 )"""
             )
+            await conn.execute(
+                "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS spans jsonb NOT NULL DEFAULT '[]'"
+            )
 
     async def create(self, ticket: Ticket) -> None:
+        from psycopg.types.json import Jsonb
+
         async with self._pool.connection() as conn:
             await conn.execute(
-                f"INSERT INTO tickets ({self.COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                (ticket.id, ticket.sender, ticket.message, ticket.received_on,
-                 ticket.status, ticket.error, ticket.steps, ticket.created_at),
+                f"INSERT INTO tickets ({self.COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                (ticket.id, ticket.sender, ticket.message, ticket.received_on, ticket.status,
+                 ticket.error, ticket.steps, ticket.created_at, Jsonb(ticket.spans)),
+            )
+
+    async def add_spans(self, id: str, spans: Sequence[dict[str, Any]]) -> None:
+        from psycopg.types.json import Jsonb
+
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets SET spans = spans || %s WHERE id = %s", (Jsonb(list(spans)), id)
             )
 
     async def get(self, id: str) -> Ticket | None:

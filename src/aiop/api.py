@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import countersign as cs
+from aiop import evals, trace
 from aiop.agent.model import OpenAIModel
 from aiop.cli import read_ticket
 from aiop.runner import Invalid, Operator, database_url, postgres_operator
@@ -64,7 +65,26 @@ class OrderItem(BaseModel):
     refunded: bool
 
 
+class SpanOut(BaseModel):
+    kind: str
+    name: str
+    model: str | None = None
+    duration_ms: int
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None
+    error: str | None = None
+
+
+class TraceOut(BaseModel):
+    spans: list[SpanOut]
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float | None
+
+
 class TicketDetails(TicketSummary):
+    trace: TraceOut
     error: str | None
     steps: list[str]
     outcome: str | None
@@ -158,6 +178,10 @@ def create_app(factory: OperatorFactory = _default_factory) -> FastAPI:
             created_at=t.created_at, status=t.status, error=t.error, steps=t.steps,
             outcome=d.outcome, outcome_reason=d.reason, order_items=d.order_items,
             proposal=proposal,
+            trace=TraceOut(
+                spans=[SpanOut(**s, cost_usd=trace.cost_usd(s)) for s in t.spans],
+                **trace.summarize(t.spans),
+            ),
         )
 
     @app.get("/api/tickets")
@@ -203,6 +227,17 @@ def create_app(factory: OperatorFactory = _default_factory) -> FastAPI:
     async def retry(id: str) -> TicketDetails:
         await op().advance(id)
         return await details(id)
+
+    @app.get("/api/evals")
+    async def list_evals() -> list[dict[str, Any]]:
+        return evals.list_runs()
+
+    @app.get("/api/evals/{run_id}")
+    async def get_eval(run_id: str) -> dict[str, Any]:
+        run = evals.load_run(run_id)
+        if run is None:
+            raise cs.NotFound(run_id)
+        return run
 
     dist = ROOT / "web" / "dist"
     if dist.is_dir():

@@ -100,6 +100,10 @@ def main() -> None:
     target = run.add_mutually_exclusive_group(required=True)
     target.add_argument("ticket", nargs="?", type=Path)
     target.add_argument("--all", action="store_true", help="run every file in tickets/")
+    ev = sub.add_parser("eval", help="score the agent against the tickets in evals/cases.jsonl")
+    ev.add_argument("--model", help="model to evaluate (default: AIOP_MODEL)")
+    ev.add_argument("--label", default="", help="name for this run, shown in the UI")
+    ev.add_argument("--only", default="", help="run only cases whose id or tags contain this")
     args = parser.parse_args()
 
     if args.command == "reset":
@@ -108,6 +112,11 @@ def main() -> None:
 
     if not os.environ.get("OPENAI_API_KEY"):
         sys.exit("OPENAI_API_KEY is not set. Copy .env.example to .env and fill in the key.")
+
+    if args.command == "eval":
+        from aiop import evals
+
+        sys.exit(asyncio.run(evals.main(args.model, args.label, args.only)))
 
     if args.command == "serve":
         import uvicorn

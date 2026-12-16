@@ -17,6 +17,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from mcp import ClientSession
 
+from aiop import trace
 from aiop.knowledge import Index
 from countersign import Action, Countersign, Handler, Refused, Status
 
@@ -45,7 +46,8 @@ Log = Callable[[str], None]
 
 
 async def call_tool(session: ClientSession, name: str, **args: Any) -> dict[str, Any]:
-    result = await session.call_tool(name, args)
+    with trace.span("tool", name):
+        result = await session.call_tool(name, args)
     text = "".join(c.text for c in result.content if c.type == "text")
     if result.isError:
         raise RuntimeError(f"MCP tool {name} failed: {text}")

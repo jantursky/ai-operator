@@ -75,3 +75,11 @@ def test_documents_agree_with_the_rules_the_shop_enforces():
     text = {p.id: p.text for p in load_passages()}
     assert f"{service.RETURN_WINDOW_DAYS} days" in text["terms#return-window"]
     assert f"{service.WARRANTY_YEARS * 12} months" in text["complaints#warranty-period"]
+
+
+@pytest.mark.parametrize("request_type,about", [("return", "returned"), ("complaint", "complaint")])
+def test_not_delivered_looks_for_the_source_matching_the_request(request_type, about):
+    from aiop.agent.compose import policy_query
+
+    facts = {"outcome": "reject", "reason": "not_delivered", "request": request_type}
+    assert about in policy_query(facts)

@@ -11,3 +11,7 @@ Once a complaint is opened, send the defective item to us together with the orde
 ## Complaints after the warranty period
 
 A complaint that reaches us more than 24 months after the order was delivered is outside the warranty period and cannot be accepted as a warranty claim.
+
+## Complaints before delivery
+
+A complaint about a defective item can be opened only after the order has been delivered. If the order is still on its way, write to us again once the parcel has arrived and you have checked the item.

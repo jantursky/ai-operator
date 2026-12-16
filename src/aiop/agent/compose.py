@@ -19,6 +19,13 @@ POLICY_QUERIES = {
 }
 
 
+def policy_query(facts: dict[str, Any]) -> str | None:
+    """The query for the source this email needs, or None if it states no policy."""
+    if facts.get("request") == "complaint" and facts["reason"] == "not_delivered":
+        return "can a complaint be opened before the order has been delivered"
+    return POLICY_QUERIES.get((facts["outcome"], facts["reason"]))
+
+
 def reply_facts(
     state: dict[str, Any], item_ids: list[int] | None, amount_cents: int | None
 ) -> dict[str, Any]:
@@ -26,6 +33,7 @@ def reply_facts(
     facts: dict[str, Any] = {"outcome": state["outcome"], "reason": state["reason"]}
     if state["outcome"] != "escalate" and "order" in state:
         facts["order_id"] = state["order_id"]
+        facts["request"] = state.get("intent")
         facts["items"] = [
             i["name"] for i in state["order"]["items"] if item_ids is None or i["id"] in item_ids
         ]
@@ -60,7 +68,7 @@ async def compose(
     If the outcome needs a source and none can be verified, the body is empty and the
     operator has to write the email.
     """
-    query = POLICY_QUERIES.get((facts["outcome"], facts["reason"]))
+    query = policy_query(facts)
     if query is None:
         reply = await model.write_reply(facts, [])
         return reply.body, {"citations": [], "missing_source": False}

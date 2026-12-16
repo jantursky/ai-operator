@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import { api, type TicketSummary } from './api'
+import Evals from './Evals.vue'
 import StatusBadge from './StatusBadge.vue'
 import TicketDetail from './TicketDetail.vue'
 
@@ -52,6 +53,9 @@ onUnmounted(() => window.clearInterval(timer))
       </header>
       <p v-if="error" class="notice error">{{ error }}</p>
       <p v-if="!tickets.length && !error" class="empty">No tickets yet.</p>
+      <button class="row nav" :class="{ selected: selectedId === 'evals' }" @click="select('evals')">
+        Evals
+      </button>
       <ul>
         <li v-for="t in tickets" :key="t.id">
           <button class="row" :class="{ selected: t.id === selectedId }" @click="select(t.id)">
@@ -65,8 +69,9 @@ onUnmounted(() => window.clearInterval(timer))
       </ul>
     </aside>
     <main>
+      <Evals v-if="selectedId === 'evals'" />
       <TicketDetail
-        v-if="selectedId"
+        v-else-if="selectedId"
         :key="selectedId"
         :id="selectedId"
         :status="tickets.find((t) => t.id === selectedId)?.status"

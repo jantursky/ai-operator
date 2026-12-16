@@ -18,6 +18,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 import countersign as cs
+from aiop import trace
 from aiop.agent.compose import compose, reply_facts
 from aiop.agent.graph import build_actions, build_graph, call_tool
 from aiop.agent.model import Model
@@ -102,7 +103,12 @@ class Operator:
         Safe to call at any time, including after a crash or restart.
         """
         async with self._locks[id], self._slots:
-            await self._advance(id)
+            with trace.recording() as spans:
+                try:
+                    await self._advance(id)
+                finally:
+                    if spans:
+                        await self.tickets.add_spans(id, spans)
 
     async def _advance(self, id: str) -> None:
         ticket = await self.tickets.get(id)
@@ -203,37 +209,45 @@ class Operator:
     async def change_items(self, id: str, version: int, item_ids: list[int]) -> None:
         """Re-propose the refund for a different set of items, with a new amount and draft."""
         async with self._locks[id]:
-            current = await self.approvals.get(id)
-            if current.status is not cs.Status.PENDING or current.version != version:
-                raise cs.Conflict("proposal has changed, reload it")
-            if not any(a.kind == "refund" for a in current.actions):
-                raise Invalid("This proposal has no refund.")
-            ids = sorted(set(item_ids))
-            if not ids:
-                raise Invalid("Select at least one item, or reject the proposal.")
-            state = await self._state(id)
-            async with shop_session(self.shop_db) as session:
-                result = await call_tool(
-                    session,
-                    "check_return_eligibility",
-                    order_id=state["order_id"],
-                    item_ids=ids,
-                    customer_email=state["sender"],
-                    received_on=state["received_on"],
-                )
-            problem = result.get("error") or (
-                result["reason"] if result["verdict"] != "eligible" else None
+            with trace.recording() as spans:
+                try:
+                    await self._change_items(id, version, item_ids)
+                finally:
+                    if spans:
+                        await self.tickets.add_spans(id, spans)
+
+    async def _change_items(self, id: str, version: int, item_ids: list[int]) -> None:
+        current = await self.approvals.get(id)
+        if current.status is not cs.Status.PENDING or current.version != version:
+            raise cs.Conflict("proposal has changed, reload it")
+        if not any(a.kind == "refund" for a in current.actions):
+            raise Invalid("This proposal has no refund.")
+        ids = sorted(set(item_ids))
+        if not ids:
+            raise Invalid("Select at least one item, or reject the proposal.")
+        state = await self._state(id)
+        async with shop_session(self.shop_db) as session:
+            result = await call_tool(
+                session,
+                "check_return_eligibility",
+                order_id=state["order_id"],
+                item_ids=ids,
+                customer_email=state["sender"],
+                received_on=state["received_on"],
             )
-            if problem:
-                raise Invalid(f"The shop will not refund these items: {problem}")
-            amount = result["amount_cents"]
-            body, context = await compose(self.model, self.index, reply_facts(state, ids, amount))
-            await self.approvals.revise(
-                id,
-                version=version,
-                actions=build_actions(state, body, ids, amount),
-                context=context,
-            )
+        problem = result.get("error") or (
+            result["reason"] if result["verdict"] != "eligible" else None
+        )
+        if problem:
+            raise Invalid(f"The shop will not refund these items: {problem}")
+        amount = result["amount_cents"]
+        body, context = await compose(self.model, self.index, reply_facts(state, ids, amount))
+        await self.approvals.revise(
+            id,
+            version=version,
+            actions=build_actions(state, body, ids, amount),
+            context=context,
+        )
 
 
 @asynccontextmanager

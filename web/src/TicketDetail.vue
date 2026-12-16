@@ -90,6 +90,7 @@ const recalculate = () => act((v) => api.changeItems(props.id, v, itemIds.value)
 
 watch(() => props.status, load, { immediate: true })
 
+const usd = (value: number | null) => (value === null ? 'unknown' : `$${value.toFixed(4)}`)
 const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`
 </script>
 
@@ -197,6 +198,38 @@ const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`
         </div>
       </div>
     </section>
+
+    <details v-if="ticket.trace.spans.length">
+      <summary>
+        Trace: {{ usd(ticket.trace.cost_usd) }},
+        {{ (ticket.trace.input_tokens + ticket.trace.output_tokens).toLocaleString('en') }} tokens
+      </summary>
+      <table class="trace">
+        <thead>
+          <tr>
+            <th>Call</th>
+            <th>Model</th>
+            <th class="num">Time</th>
+            <th class="num">Tokens in</th>
+            <th class="num">Tokens out</th>
+            <th class="num">Cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(s, i) in ticket.trace.spans" :key="i">
+            <td>
+              <code>{{ s.name }}</code>
+              <span v-if="s.error" class="span-error">{{ s.error }}</span>
+            </td>
+            <td>{{ s.model ?? 'MCP' }}</td>
+            <td class="num">{{ (s.duration_ms / 1000).toFixed(2) }} s</td>
+            <td class="num">{{ s.input_tokens || '' }}</td>
+            <td class="num">{{ s.output_tokens || '' }}</td>
+            <td class="num">{{ s.kind === 'tool' ? '' : usd(s.cost_usd) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </details>
 
     <details v-if="ticket.steps.length">
       <summary>Agent steps</summary>

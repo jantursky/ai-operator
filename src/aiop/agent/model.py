@@ -7,6 +7,8 @@ from typing import Any, Literal, Protocol
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
+from aiop import trace
+
 
 class Extraction(BaseModel):
     intent: Literal["return", "shipment_status", "complaint", "other"] = Field(
@@ -71,6 +73,9 @@ If passages are given, cite the ones you relied on: for each, give its id and on
 copied character for character from its text. If the passages do not support the reply, return
 no citations. Do not put citations or passage ids into the email body.
 
+`request` says what the customer asked for (a return, a complaint about a defective item, or
+the status of a shipment). Answer that request and do not call it anything else.
+
 Meaning of outcome/reason:
 - refund: the refund of `amount` for `items` has been issued
 - complaint/within_warranty: a complaint for `items` has been opened; explain the next steps
@@ -88,22 +93,45 @@ Meaning of outcome/reason:
 
 
 class OpenAIModel:
-    def __init__(self) -> None:
-        llm = ChatOpenAI(model=os.environ.get("AIOP_MODEL") or "gpt-5.4-mini", timeout=60)
-        self._extract = llm.with_structured_output(Extraction, method="function_calling")
-        self._select = llm.with_structured_output(ItemSelection, method="function_calling")
-        self._reply = llm.with_structured_output(Reply, method="function_calling")
+    def __init__(self, model: str | None = None) -> None:
+        self.name = model or os.environ.get("AIOP_MODEL") or "gpt-5.4-mini"
+        self._llm = ChatOpenAI(model=self.name, timeout=60)
+
+    async def structured[T: BaseModel](
+        self, step: str, schema: type[T], messages: list[tuple[str, str]]
+    ) -> T:
+        runnable = self._llm.with_structured_output(
+            schema, method="function_calling", include_raw=True
+        )
+        with trace.span("model", step, self.name) as span:
+            result = await runnable.ainvoke(messages)
+            usage = result["raw"].usage_metadata
+            if usage:
+                span["input_tokens"] = usage["input_tokens"]
+                span["output_tokens"] = usage["output_tokens"]
+                span["cached_tokens"] = usage.get("input_token_details", {}).get("cache_read", 0)
+            if result["parsed"] is None:
+                raise ValueError(f"model returned no valid {schema.__name__}") from result.get(
+                    "parsing_error"
+                )
+        return result["parsed"]
 
     async def extract(self, message: str) -> Extraction:
-        return await self._extract.ainvoke([("system", EXTRACT_PROMPT), ("user", message)])
+        return await self.structured(
+            "extract", Extraction, [("system", EXTRACT_PROMPT), ("user", message)]
+        )
 
     async def select_items(self, message: str, items: list[dict[str, Any]]) -> ItemSelection:
         listing = json.dumps([{"id": i["id"], "name": i["name"]} for i in items])
-        return await self._select.ainvoke(
-            [("system", f"{SELECT_PROMPT}\n\nOrder items:\n{listing}"), ("user", message)]
+        return await self.structured(
+            "select_items",
+            ItemSelection,
+            [("system", f"{SELECT_PROMPT}\n\nOrder items:\n{listing}"), ("user", message)],
         )
 
     async def write_reply(self, facts: dict[str, Any], passages: list[dict[str, Any]]) -> Reply:
         # Deliberately never sees the raw customer message, only facts and policy passages.
         content = json.dumps({"facts": facts, "passages": passages}, indent=2)
-        return await self._reply.ainvoke([("system", REPLY_PROMPT), ("user", content)])
+        return await self.structured(
+            "write_reply", Reply, [("system", REPLY_PROMPT), ("user", content)]
+        )

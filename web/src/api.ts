@@ -37,7 +37,50 @@ export interface OrderItem {
   refunded: boolean
 }
 
+export interface Span {
+  kind: 'model' | 'embedding' | 'tool'
+  name: string
+  model: string | null
+  duration_ms: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number | null
+  error: string | null
+}
+
+export interface Trace {
+  spans: Span[]
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number | null
+}
+
+export interface EvalRunSummary {
+  id: string
+  label: string
+  model: string
+  created_at: string
+  git: string | null
+  partial: boolean
+  total: number
+  passed: number
+  cost_per_ticket_usd: number | null
+  median_seconds: number | null
+  calibration: { total: number; correct: number }
+}
+
+export interface EvalRun extends EvalRunSummary {
+  cases: {
+    id: string
+    message: string
+    email: string
+    passed: boolean
+    checks: Record<string, string | null>
+  }[]
+}
+
 export interface TicketDetails extends TicketSummary {
+  trace: Trace
   error: string | null
   steps: string[]
   outcome: string | null
@@ -61,6 +104,8 @@ async function request<T>(path: string, body?: unknown, method = body ? 'POST' :
 
 export const api = {
   list: () => request<TicketSummary[]>('/tickets'),
+  evalRuns: () => request<EvalRunSummary[]>('/evals'),
+  evalRun: (id: string) => request<EvalRun>(`/evals/${encodeURIComponent(id)}`),
   get: (id: string) => request<TicketDetails>(`/tickets/${id}`),
   loadSamples: () => request<string[]>('/samples', undefined, 'POST'),
   approve: (id: string, version: number, email_body: string) =>
