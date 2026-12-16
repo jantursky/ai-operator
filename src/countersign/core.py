@@ -7,10 +7,15 @@ proposes the actions or what they do.
 
 import hashlib
 import json
+import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Protocol
+
+
+# How long one worker owns an execution without finishing an action.
+LEASE_SECONDS = 300
 
 
 class Status(StrEnum):
@@ -41,6 +46,8 @@ class Proposal:
     results: tuple[Any, ...] = field(default=())  # one entry per completed action
     # Shown to the reviewer (evidence, sources, notes). Never executed, not part of the digest.
     context: dict[str, Any] = field(default_factory=dict)
+    # Unix time until which a worker owns the execution. None when nobody is running it.
+    lease_until: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -67,6 +74,10 @@ class NotFound(CountersignError):
 
 class Conflict(CountersignError):
     """The proposal is not in the state, or at the version, the caller expected."""
+
+
+class Busy(Conflict):
+    """Another worker is executing the proposal right now."""
 
 
 class Tampered(CountersignError):
@@ -179,6 +190,9 @@ class Countersign:
         actions. Any other exception propagates and leaves the proposal executing, so
         calling `execute` again resumes at the first unfinished action. An action can
         therefore run more than once after a crash: handlers must be idempotent by key.
+
+        Only one caller runs a proposal at a time, others get `Busy`. If the process dies
+        without releasing its lease, the proposal can be taken over after `LEASE_SECONDS`.
         """
         current = await self.get(id)
         if current.status in (Status.DONE, Status.FAILED):
@@ -191,8 +205,20 @@ class Countersign:
         if missing:
             raise ValueError(f"no handler for: {', '.join(sorted(missing))}")
 
-        if current.status is Status.APPROVED:
-            current = await self._save(current, replace(current, status=Status.EXECUTING))
+        if current.lease_until is not None and current.lease_until > time.time():
+            raise Busy(f"proposal {id} is already being executed")
+
+        # The version bump makes the claim atomic: of two callers that read the same
+        # proposal, only one can save it.
+        current = await self._save(
+            current,
+            replace(
+                current,
+                status=Status.EXECUTING,
+                version=current.version + 1,
+                lease_until=time.time() + LEASE_SECONDS,
+            ),
+        )
 
         for index in range(len(current.results), len(current.actions)):
             action = current.actions[index]
@@ -206,15 +232,31 @@ class Countersign:
                         status=Status.FAILED,
                         version=current.version + 1,
                         error=f"{action.kind}: {e}",
+                        lease_until=None,
                     ),
                 )
+            except BaseException:
+                await self._release(current)
+                raise
             current = await self._save(
                 current,
-                replace(current, results=(*current.results, result), version=current.version + 1),
+                replace(
+                    current,
+                    results=(*current.results, result),
+                    version=current.version + 1,
+                    lease_until=time.time() + LEASE_SECONDS,
+                ),
             )
 
         return await self._save(
-            current, replace(current, status=Status.DONE, version=current.version + 1)
+            current,
+            replace(current, status=Status.DONE, version=current.version + 1, lease_until=None),
+        )
+
+    async def _release(self, current: Proposal) -> None:
+        # If the lease was already taken over, the save is refused and there is nothing to do.
+        await self._store.replace(
+            current, replace(current, version=current.version + 1, lease_until=None)
         )
 
     async def _pending(self, id: str, version: int) -> Proposal:

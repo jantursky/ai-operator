@@ -4,6 +4,7 @@ import ast
 import asyncio
 import os
 import sys
+import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -212,3 +213,67 @@ def test_package_is_self_contained():
                 continue
             for name in names:
                 assert name.split(".")[0] in allowed, f"{file.name} imports {name}"
+
+
+def test_overlapping_execute_does_not_run_an_action_twice(run):
+    async def scenario(c, _):
+        id = pid()
+        await c.propose(id, ACTIONS[:1])
+        await c.approve(id, version=1)
+        started, release = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def pay(payload, key):
+            calls.append(key)
+            started.set()
+            await release.wait()
+            return {"did": "pay"}
+
+        first = asyncio.create_task(c.execute(id, {"pay": pay}))
+        await started.wait()
+        second = asyncio.create_task(c.execute(id, {"pay": pay}))
+        await asyncio.wait([second], timeout=1)
+        release.set()
+        results = await asyncio.gather(first, second, return_exceptions=True)
+        assert calls == [f"{id}:0"]
+        assert results[0].status is cs.Status.DONE
+        assert isinstance(results[1], cs.Busy)
+
+    run(scenario)
+
+
+def test_an_expired_lease_can_be_taken_over(run):
+    async def scenario(c, store):
+        id = pid()
+        await c.propose(id, ACTIONS)
+        approved = await c.approve(id, version=1)
+        abandoned = replace(approved, status=cs.Status.EXECUTING, lease_until=time.time() - 1)
+        assert await store.replace(approved, abandoned)
+        calls, handlers = recorder()
+        assert (await c.execute(id, handlers)).status is cs.Status.DONE
+        assert [k for k, _, _ in calls] == ["pay", "notify"]
+
+    run(scenario)
+
+
+def test_a_cancelled_execute_releases_its_lease(run):
+    async def scenario(c, _):
+        id = pid()
+        await c.propose(id, ACTIONS[:1])
+        await c.approve(id, version=1)
+        started = asyncio.Event()
+
+        async def hang(payload, key):
+            started.set()
+            await asyncio.Event().wait()
+
+        task = asyncio.create_task(c.execute(id, {"pay": hang}))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert (await c.get(id)).lease_until is None
+        _, handlers = recorder()
+        assert (await c.execute(id, handlers)).status is cs.Status.DONE
+
+    run(scenario)
