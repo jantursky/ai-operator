@@ -35,6 +35,7 @@ class Proposal:
     status: Status = Status.PENDING
     version: int = 1
     approved_digest: str | None = None
+    approved_by: str | None = None  # who or what approved it, as given to approve()
     reason: str | None = None  # why it was rejected
     error: str | None = None  # why execution failed
     results: tuple[Any, ...] = field(default=())  # one entry per completed action
@@ -140,7 +141,12 @@ class Countersign:
         )
 
     async def approve(
-        self, id: str, *, version: int, edited: Sequence[Action] | None = None
+        self,
+        id: str,
+        *,
+        version: int,
+        edited: Sequence[Action] | None = None,
+        by: str | None = None,
     ) -> Proposal:
         """Approve what the reviewer saw at `version`, optionally with their edits applied."""
         current = await self._pending(id, version)
@@ -155,6 +161,7 @@ class Countersign:
                 status=Status.APPROVED,
                 version=version + 1,
                 approved_digest=digest(actions),
+                approved_by=by,
             ),
         )
 

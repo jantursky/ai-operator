@@ -26,8 +26,19 @@ export interface Proposal {
   actions: Action[]
   citations: Citation[]
   missing_source: boolean
+  approved_by: string | null
   reason: string | null
   error: string | null
+}
+
+export interface Rules {
+  refund: boolean
+  refund_max_cents: number
+  complaint: boolean
+  shipment: boolean
+  clarify: boolean
+  reject: boolean
+  escalate: boolean
 }
 
 export interface OrderItem {
@@ -104,6 +115,8 @@ async function request<T>(path: string, body?: unknown, method = body ? 'POST' :
 
 export const api = {
   list: () => request<TicketSummary[]>('/tickets'),
+  rules: () => request<Rules>('/rules'),
+  saveRules: (rules: Rules) => request<Rules>('/rules', rules, 'PUT'),
   evalRuns: () => request<EvalRunSummary[]>('/evals'),
   evalRun: (id: string) => request<EvalRun>(`/evals/${encodeURIComponent(id)}`),
   get: (id: string) => request<TicketDetails>(`/tickets/${id}`),

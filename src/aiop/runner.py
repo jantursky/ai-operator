@@ -23,6 +23,7 @@ from aiop.agent.compose import compose, reply_facts
 from aiop.agent.graph import build_actions, build_graph, call_tool
 from aiop.agent.model import Model
 from aiop.knowledge import Index, OpenAIEmbedder, PgVectorIndex, load_passages
+from aiop.rules import MemoryRulesStore, PostgresRulesStore, RulesStore
 from aiop.tickets import (
     MemoryTicketStore,
     PostgresTicketStore,
@@ -80,8 +81,10 @@ class Operator:
         tickets: TicketStore,
         approvals: cs.Countersign,
         checkpointer: Any,
+        rules: RulesStore,
         echo: Callable[[str], None] = lambda _: None,
     ) -> None:
+        self.rules = rules
         self.model = model
         self.index = index
         self.shop_db = shop_db
@@ -105,10 +108,34 @@ class Operator:
         async with self._locks[id], self._slots:
             with trace.recording() as spans:
                 try:
+                    fresh = await self._proposal(id) is None
                     await self._advance(id)
+                    if fresh and await self._approve_by_rule(id):
+                        await self._advance(id)
                 finally:
                     if spans:
                         await self.tickets.add_spans(id, spans)
+
+    async def _proposal(self, id: str) -> cs.Proposal | None:
+        try:
+            return await self.approvals.get(id)
+        except cs.NotFound:
+            return None
+
+    async def _approve_by_rule(self, id: str) -> bool:
+        """Approve a proposal this run has just created, if the rules allow it.
+
+        Only ever called for new proposals: changing the rules later does not release
+        tickets that are already waiting for a human.
+        """
+        proposal = await self._proposal(id)
+        if proposal is None:
+            return False
+        outcome = (await self._state(id)).get("outcome")
+        if not (await self.rules.get()).allows(outcome, proposal):
+            return False
+        await self.approvals.approve(id, version=proposal.version, by="rule")
+        return True
 
     async def _advance(self, id: str) -> None:
         ticket = await self.tickets.get(id)
@@ -199,7 +226,7 @@ class Operator:
             cs.Action(a.kind, {**a.payload, "body": email_body}) if a.kind == "send_email" else a
             for a in current.actions
         ]
-        await self.approvals.approve(id, version=version, edited=edited)
+        await self.approvals.approve(id, version=version, edited=edited, by="human")
         await self.advance(id)
 
     async def reject(self, id: str, version: int, reason: str) -> None:
@@ -261,6 +288,7 @@ async def memory_operator(
         MemoryTicketStore(),
         cs.Countersign(cs.MemoryStore()),
         InMemorySaver(),
+        MemoryRulesStore(),
         **kwargs,
     )
 
@@ -284,9 +312,11 @@ async def postgres_operator(model: Model, shop_db: Path, url: str) -> AsyncItera
         await tickets.setup()
         await store.setup()
         await checkpointer.setup()
+        rules = PostgresRulesStore(pool)
+        await rules.setup()
         index = PgVectorIndex(pool, OpenAIEmbedder())
         await index.sync(load_passages())
-        yield Operator(model, index, shop_db, tickets, cs.Countersign(store), checkpointer)
+        yield Operator(model, index, shop_db, tickets, cs.Countersign(store), checkpointer, rules)
     finally:
         await pool.close()
 
@@ -295,7 +325,7 @@ async def clear_database(url: str) -> None:
     import psycopg
 
     tables = [
-        "tickets", "countersign_proposals", "checkpoints", "checkpoint_blobs", "checkpoint_writes",
+        "tickets", "operator_rules", "countersign_proposals", "checkpoints", "checkpoint_blobs", "checkpoint_writes",
     ]
     async with await psycopg.AsyncConnection.connect(url, connect_timeout=3) as conn:
         for table in tables:

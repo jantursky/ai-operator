@@ -96,6 +96,11 @@ def main() -> None:
     sub.add_parser("reset", help="reseed the fake shop and delete all tickets and approvals")
     serve = sub.add_parser("serve", help="start the operator UI")
     serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="address to listen on; there is no login, so keep it local (Docker needs 0.0.0.0)",
+    )
     run = sub.add_parser("run", help="process a ticket in the terminal, with automatic approval")
     target = run.add_mutually_exclusive_group(required=True)
     target.add_argument("ticket", nargs="?", type=Path)
@@ -124,7 +129,7 @@ def main() -> None:
         from aiop.api import create_app
 
         print(f"Operator UI: http://127.0.0.1:{args.port}")
-        uvicorn.run(create_app(), host="127.0.0.1", port=args.port, log_level="warning")
+        uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning")
         return
 
     if args.all:

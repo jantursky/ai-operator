@@ -1,0 +1,14 @@
+*
+!pyproject.toml
+!uv.lock
+!src
+!knowledge
+!tickets
+!evals
+!web
+evals/results
+web/node_modules
+web/dist
+**/__pycache__
+**/.env*
+**/.DS_Store

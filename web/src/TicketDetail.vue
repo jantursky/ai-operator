@@ -122,7 +122,9 @@ const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`
         <code v-if="ticket.outcome">{{ ticket.outcome }} / {{ ticket.outcome_reason }}</code>
       </h3>
 
-      <p v-if="ticket.status === 'done'" class="notice success">Approved and executed.</p>
+      <p v-if="ticket.status === 'done'" class="notice success">
+        {{ ticket.proposal.approved_by === 'rule' ? 'Approved automatically by your rules and executed.' : 'Approved and executed.' }}
+      </p>
       <p v-if="ticket.proposal.status === 'rejected'" class="notice">
         Rejected, nothing was executed. {{ ticket.proposal.reason }}
       </p>

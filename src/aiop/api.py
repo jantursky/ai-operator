@@ -18,6 +18,7 @@ import countersign as cs
 from aiop import evals, trace
 from aiop.agent.model import OpenAIModel
 from aiop.cli import read_ticket
+from aiop.rules import Rules
 from aiop.runner import Invalid, Operator, database_url, postgres_operator
 from aiop.shop import seed
 from aiop.shop.db import db_path
@@ -54,6 +55,7 @@ class ProposalOut(BaseModel):
     actions: list[ActionOut]
     citations: list[CitationOut]
     missing_source: bool
+    approved_by: str | None
     reason: str | None
     error: str | None
 
@@ -170,6 +172,7 @@ def create_app(factory: OperatorFactory = _default_factory) -> FastAPI:
             actions=[ActionOut(kind=a.kind, payload=a.payload) for a in d.proposal.actions],
             citations=d.proposal.context.get("citations", []),
             missing_source=d.proposal.context.get("missing_source", False),
+            approved_by=d.proposal.approved_by,
             reason=d.proposal.reason,
             error=d.proposal.error,
         )
@@ -227,6 +230,15 @@ def create_app(factory: OperatorFactory = _default_factory) -> FastAPI:
     async def retry(id: str) -> TicketDetails:
         await op().advance(id)
         return await details(id)
+
+    @app.get("/api/rules")
+    async def get_rules() -> Rules:
+        return await op().rules.get()
+
+    @app.put("/api/rules")
+    async def set_rules(rules: Rules) -> Rules:
+        await op().rules.set(rules)
+        return rules
 
     @app.get("/api/evals")
     async def list_evals() -> list[dict[str, Any]]:
