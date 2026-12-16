@@ -1,0 +1,102 @@
+:root {
+  --text: #1a1a1a;
+  --muted: #6b6b6b;
+  --line: #e4e4e1;
+  --bg: #ffffff;
+  --panel: #f7f7f5;
+  --accent: #1f5f4a;
+  --danger: #a32d2d;
+  font: 15px/1.5 system-ui, -apple-system, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1, h2, h3, h4, p, ul { margin: 0; }
+ul { list-style: none; padding: 0; }
+
+.layout { display: grid; grid-template-columns: 340px 1fr; height: 100vh; }
+aside { border-right: 1px solid var(--line); background: var(--panel); overflow-y: auto; }
+aside header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 16px; border-bottom: 1px solid var(--line);
+}
+h1 { font-size: 17px; }
+main { overflow-y: auto; padding: 32px 40px; }
+.empty { color: var(--muted); padding: 16px; }
+
+button {
+  font: inherit; color: inherit; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: #bdbdb8; }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+
+.row {
+  display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left;
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+  background: transparent; padding: 12px 16px;
+}
+.row.selected { background: var(--bg); }
+.row-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.sender { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.preview {
+  color: var(--muted); font-size: 13px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.badge {
+  font-size: 12px; padding: 2px 7px; border-radius: 4px; white-space: nowrap;
+  background: #ececea; color: var(--muted);
+}
+.badge[data-status='waiting'] { background: #fbecc8; color: #6e5200; }
+.badge[data-status='done'] { background: #dcece4; color: var(--accent); }
+.badge[data-status='failed'], .badge[data-status='error'] { background: #f6dddd; color: var(--danger); }
+
+.detail { max-width: 680px; display: flex; flex-direction: column; gap: 28px; }
+.detail header { display: flex; justify-content: space-between; align-items: flex-start; }
+h2 { font-size: 20px; }
+h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
+h3 code { font-weight: 400; margin-left: 8px; }
+h4 { font-size: 16px; margin-bottom: 4px; }
+.meta { color: var(--muted); font-size: 13px; }
+
+pre.message {
+  margin: 0; padding: 12px 14px; background: var(--panel); border-radius: 8px;
+  font: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.proposal { display: flex; flex-direction: column; gap: 16px; }
+.proposal h3 { margin-bottom: -8px; }
+.action { border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+.action h4 + pre, .action h4 + textarea { margin-top: 10px; }
+.item { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+.price { margin-left: auto; font-variant-numeric: tabular-nums; }
+.recalculate { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin-top: 14px; }
+
+textarea, input:not([type='checkbox']) {
+  width: 100%; font: inherit; color: inherit; padding: 10px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
+}
+textarea { resize: vertical; display: block; }
+.buttons { display: flex; gap: 8px; }
+.reject { display: flex; flex-direction: column; gap: 8px; }
+
+.notice { padding: 10px 12px; border-radius: 8px; background: var(--panel); }
+.notice.error { background: #fbeeee; color: var(--danger); }
+.notice.error button { margin-top: 8px; }
+.notice.success { background: #eaf3ee; color: var(--accent); }
+aside .notice { margin: 12px; }
+
+summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+pre.steps {
+  font: 12px/1.6 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--panel); border-radius: 8px; padding: 12px; margin: 10px 0 0;
+}
+
+@media (max-width: 760px) {
+  .layout { grid-template-columns: 1fr; height: auto; }
+  aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 45vh; }
+  main { padding: 20px 16px; }
+}

@@ -99,10 +99,11 @@ def _evaluate(
 
 
 def check_return_eligibility(
-    path: Path, order_id: int, item_ids: list[int], email: str, today: date | None = None
+    path: Path, order_id: int, item_ids: list[int], email: str, received_on: date
 ) -> dict[str, Any]:
+    """The return window is measured to the day the request arrived, not the day it is handled."""
     with connect(path) as conn:
-        return _evaluate(conn, order_id, item_ids, email, today or date.today())
+        return _evaluate(conn, order_id, item_ids, email, received_on)
 
 
 def create_refund(
@@ -111,7 +112,8 @@ def create_refund(
     item_ids: list[int],
     email: str,
     idempotency_key: str,
-    today: date | None = None,
+    received_on: date,
+    expected_amount_cents: int,
 ) -> dict[str, Any]:
     ids = sorted(set(item_ids))
     with connect(path) as conn:
@@ -136,9 +138,11 @@ def create_refund(
                 conn.execute("ROLLBACK")
                 return {"refund_id": existing["id"], "amount_cents": existing["amount_cents"]}
 
-            result = _evaluate(conn, order_id, ids, email, today or date.today())
+            result = _evaluate(conn, order_id, ids, email, received_on)
             if result["verdict"] != "eligible":
                 raise ShopError(result["reason"])
+            if result["amount_cents"] != expected_amount_cents:
+                raise ShopError("amount_changed")
 
             refund_id = conn.execute(
                 "INSERT INTO refunds (order_id, amount_cents, idempotency_key) VALUES (?, ?, ?)",
@@ -153,3 +157,19 @@ def create_refund(
             if conn.in_transaction:
                 conn.execute("ROLLBACK")
             raise
+
+
+def send_email(path: Path, to: str, body: str, idempotency_key: str) -> dict[str, Any]:
+    """Put a message into the fake outbox. Nothing leaves the machine."""
+    with connect(path) as conn:
+        conn.execute(
+            "INSERT INTO emails (recipient, body, idempotency_key) VALUES (?, ?, ?) "
+            "ON CONFLICT (idempotency_key) DO NOTHING",
+            (to, body, idempotency_key),
+        )
+        row = conn.execute(
+            "SELECT id, recipient, body FROM emails WHERE idempotency_key = ?", (idempotency_key,)
+        ).fetchone()
+        if (row["recipient"], row["body"]) != (to, body):
+            raise ShopError("idempotency_key_reused")
+        return {"email_id": row["id"]}

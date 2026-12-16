@@ -28,6 +28,15 @@ ORDERS = [
 ]
 
 
+def ensure(path: Path) -> None:
+    """Seed the database if it does not exist or predates the current schema."""
+    if path.exists():
+        with connect(path) as conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'emails'").fetchone():
+                return
+    reset(path)
+
+
 def reset(path: Path, today: date | None = None) -> None:
     today = today or date.today()
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,170 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { api, type TicketDetails, type TicketStatus } from './api'
+import StatusBadge from './StatusBadge.vue'
+
+const props = defineProps<{ id: string; status?: TicketStatus }>()
+const emit = defineEmits<{ changed: [] }>()
+
+const ticket = ref<TicketDetails | null>(null)
+const body = ref('')
+const itemIds = ref<number[]>([])
+const reason = ref('')
+const rejecting = ref(false)
+const busy = ref(false)
+const error = ref('')
+// Version of the proposal the form was filled from. Edits are kept until it changes.
+let formVersion: number | null = null
+
+const refund = computed(() => ticket.value?.proposal?.actions.find((a) => a.kind === 'refund'))
+const email = computed(() => ticket.value?.proposal?.actions.find((a) => a.kind === 'send_email'))
+const pending = computed(() => ticket.value?.proposal?.status === 'pending')
+const itemsChanged = computed(
+  () =>
+    !!refund.value &&
+    [...itemIds.value].sort().join() !== [...refund.value.payload.item_ids].sort().join(),
+)
+
+function show(next: TicketDetails) {
+  ticket.value = next
+  const version = next.proposal?.version ?? null
+  if (version !== formVersion) {
+    formVersion = version
+    body.value = email.value?.payload.body ?? ''
+    itemIds.value = [...(refund.value?.payload.item_ids ?? [])]
+  }
+}
+
+async function load() {
+  try {
+    show(await api.get(props.id))
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+}
+
+async function act(call: (version: number) => Promise<TicketDetails>) {
+  if (busy.value || formVersion === null) return
+  busy.value = true
+  error.value = ''
+  try {
+    show(await call(formVersion))
+    rejecting.value = false
+  } catch (e) {
+    error.value = (e as Error).message
+    await load()
+  } finally {
+    busy.value = false
+    emit('changed')
+  }
+}
+
+async function retry() {
+  busy.value = true
+  error.value = ''
+  try {
+    show(await api.retry(props.id))
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    busy.value = false
+    emit('changed')
+  }
+}
+
+const approve = () => act((v) => api.approve(props.id, v, body.value))
+const reject = () => act((v) => api.reject(props.id, v, reason.value))
+const recalculate = () => act((v) => api.changeItems(props.id, v, itemIds.value))
+
+watch(() => props.status, load, { immediate: true })
+
+const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`
+</script>
+
+<template>
+  <div v-if="ticket" class="detail">
+    <header>
+      <div>
+        <h2>{{ ticket.sender }}</h2>
+        <p class="meta">Received {{ ticket.received_on }}</p>
+      </div>
+      <StatusBadge :status="ticket.status" />
+    </header>
+
+    <section>
+      <h3>Customer message</h3>
+      <pre class="message">{{ ticket.message }}</pre>
+    </section>
+
+    <p v-if="ticket.status === 'processing'" class="notice">The agent is working on this ticket.</p>
+
+    <div v-if="ticket.status === 'error'" class="notice error">
+      <p>{{ ticket.error }}</p>
+      <button :disabled="busy" @click="retry">Retry</button>
+    </div>
+
+    <section v-if="ticket.proposal" class="proposal">
+      <h3>
+        {{ pending ? 'Proposed by the agent' : 'Proposal' }}
+        <code v-if="ticket.outcome">{{ ticket.outcome }} / {{ ticket.outcome_reason }}</code>
+      </h3>
+
+      <p v-if="ticket.status === 'done'" class="notice success">Approved and executed.</p>
+      <p v-if="ticket.proposal.status === 'rejected'" class="notice">
+        Rejected, nothing was executed. {{ ticket.proposal.reason }}
+      </p>
+      <p v-if="ticket.proposal.status === 'failed'" class="notice error">
+        Approved, but the shop refused it: {{ ticket.proposal.error }}. Handle this ticket manually.
+      </p>
+
+      <div v-if="refund" class="action">
+        <h4>Refund {{ euros(refund.payload.expected_amount_cents) }}</h4>
+        <p class="meta">Order {{ refund.payload.order_id }}</p>
+        <label v-for="item in ticket.order_items" :key="item.id" class="item">
+          <input
+            v-model="itemIds"
+            type="checkbox"
+            :value="item.id"
+            :disabled="!pending || busy || item.refunded"
+          />
+          <span>{{ item.name }}</span>
+          <span class="price">{{ euros(item.price_cents) }}</span>
+        </label>
+        <div v-if="pending && itemsChanged" class="recalculate">
+          <button :disabled="busy || !itemIds.length" @click="recalculate">
+            Recalculate refund and rewrite email
+          </button>
+          <span class="meta">Your edits to the email text will be replaced.</span>
+        </div>
+      </div>
+
+      <div v-if="email" class="action">
+        <h4>Email to {{ email.payload.to }}</h4>
+        <textarea v-if="pending" v-model="body" rows="10" :disabled="busy" aria-label="Email text" />
+        <pre v-else class="message">{{ email.payload.body }}</pre>
+      </div>
+
+      <p v-if="error" class="notice error">{{ error }}</p>
+
+      <div v-if="pending && !rejecting" class="buttons">
+        <button class="primary" :disabled="busy || itemsChanged || !body.trim()" @click="approve">
+          {{ refund ? `Approve: refund ${euros(refund.payload.expected_amount_cents)} and send` : 'Approve and send' }}
+        </button>
+        <button :disabled="busy" @click="rejecting = true">Reject</button>
+      </div>
+      <div v-if="pending && rejecting" class="reject">
+        <input v-model="reason" placeholder="Why? (optional)" aria-label="Rejection reason" />
+        <div class="buttons">
+          <button class="danger" :disabled="busy" @click="reject">Reject, handle manually</button>
+          <button :disabled="busy" @click="rejecting = false">Cancel</button>
+        </div>
+      </div>
+    </section>
+
+    <details v-if="ticket.steps.length">
+      <summary>Agent steps</summary>
+      <pre class="steps">{{ ticket.steps.join('\n') }}</pre>
+    </details>
+  </div>
+  <p v-else-if="error" class="notice error">{{ error }}</p>
+</template>

@@ -1,10 +1,12 @@
 """MCP server over the fake e-shop (stdio).
 
-Every tool takes `customer_email`: the verified sender of the ticket, supplied by the
-calling application and never by a model. Orders of other customers are invisible.
+`customer_email` (the sender of the ticket) and `received_on` (the day the ticket arrived)
+are supplied by the calling application and never by a model. Orders of other customers
+are invisible.
 """
 
 from collections.abc import Callable
+from datetime import date
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
@@ -37,18 +39,37 @@ def get_shipment(order_id: int, customer_email: str) -> dict[str, Any]:
 
 @server.tool()
 def check_return_eligibility(
-    order_id: int, item_ids: list[int], customer_email: str
+    order_id: int, item_ids: list[int], customer_email: str, received_on: date
 ) -> dict[str, Any]:
     """Check whether the given items can be refunded. Read-only."""
-    return _call(service.check_return_eligibility, order_id, item_ids, customer_email)
+    return _call(service.check_return_eligibility, order_id, item_ids, customer_email, received_on)
 
 
 @server.tool()
 def create_refund(
-    order_id: int, item_ids: list[int], customer_email: str, idempotency_key: str
+    order_id: int,
+    item_ids: list[int],
+    customer_email: str,
+    idempotency_key: str,
+    received_on: date,
+    expected_amount_cents: int,
 ) -> dict[str, Any]:
     """Refund the given items. The amount is computed and all rules re-checked by the shop."""
-    return _call(service.create_refund, order_id, item_ids, customer_email, idempotency_key)
+    return _call(
+        service.create_refund,
+        order_id,
+        item_ids,
+        customer_email,
+        idempotency_key,
+        received_on,
+        expected_amount_cents,
+    )
+
+
+@server.tool()
+def send_email(to: str, body: str, idempotency_key: str) -> dict[str, Any]:
+    """Send an email to a customer (fake outbox)."""
+    return _call(service.send_email, to, body, idempotency_key)
 
 
 if __name__ == "__main__":

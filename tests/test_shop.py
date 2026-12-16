@@ -21,8 +21,13 @@ def check(db, order, items, email, today=TODAY):
     return service.check_return_eligibility(db, order, items, email, today)
 
 
-def refund(db, order, items, email, key):
-    return service.create_refund(db, order, items, email, key, TODAY)
+def refund(db, order, items, email, key, received_on=TODAY, amount=None):
+    if amount is None:
+        with connect(db) as conn:
+            marks = ",".join("?" * len(items))
+            query = f"SELECT COALESCE(SUM(price_cents), 0) FROM order_items WHERE id IN ({marks})"
+            amount = conn.execute(query, items).fetchone()[0]
+    return service.create_refund(db, order, items, email, key, received_on, amount)
 
 
 @pytest.mark.parametrize(
@@ -106,3 +111,30 @@ def test_concurrent_refunds_pay_once(db):
     with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(attempt, map(str, range(8))))
     assert sum(r is not None for r in results) == 1
+
+
+def test_window_counts_to_the_day_the_request_arrived(db):
+    # 1044 was delivered 40 days before TODAY. A request received on day 13 stays valid
+    # however late an operator approves it; one received on day 15 never is.
+    delivered = TODAY - timedelta(days=40)
+    sofia = "sofia@example.com"
+    with pytest.raises(service.ShopError, match="window_expired"):
+        refund(db, 1044, [5], sofia, "late", received_on=delivered + timedelta(days=15))
+    result = refund(db, 1044, [5], sofia, "ok", received_on=delivered + timedelta(days=13))
+    assert result["amount_cents"] == 12900
+
+
+def test_refund_refused_if_amount_differs_from_approved(db):
+    with connect(db) as conn:
+        conn.execute("UPDATE order_items SET price_cents = 9900 WHERE id = 1")
+    with pytest.raises(service.ShopError, match="amount_changed"):
+        refund(db, 1042, [1], EMMA, "a", amount=8900)
+
+
+def test_send_email_is_idempotent(db):
+    first = service.send_email(db, EMMA, "hello", "k")
+    assert service.send_email(db, EMMA, "hello", "k") == first
+    with connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM emails").fetchone()[0] == 1
+    with pytest.raises(service.ShopError, match="idempotency_key_reused"):
+        service.send_email(db, EMMA, "something else", "k")
