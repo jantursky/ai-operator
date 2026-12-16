@@ -121,3 +121,7 @@ uv run aiop reset                            # reseed the shop, delete all ticke
 ```
 
 Any OpenAI-compatible provider with tool calling can be used through `OPENAI_BASE_URL` and `AIOP_MODEL`. Citations also need an embeddings endpoint.
+
+## License
+
+[MIT](LICENSE)
