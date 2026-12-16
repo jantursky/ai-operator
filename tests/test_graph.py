@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-import countersign as cs
+import langgraph_countersign as cs
 from aiop.agent.model import Citation, Extraction, ItemSelection, Reply
 from aiop.cli import read_ticket
 from aiop.knowledge import MemoryIndex, load_passages
@@ -167,8 +167,8 @@ def test_changing_items_recomputes_amount_and_draft(db):
         d = await op.details(id)
         assert d.proposal.version == 2 and d.proposal.status is cs.Status.PENDING
         refund, email = d.proposal.actions
-        assert refund.payload["expected_amount_cents"] == 4300
-        assert email.payload["body"] == "draft 43.00 EUR"
+        assert refund.args["expected_amount_cents"] == 4300
+        assert email.args["body"] == "draft 43.00 EUR"
         assert new_refunds(db) == [] and emails(db) == []
 
         with pytest.raises(cs.Conflict):
@@ -283,7 +283,7 @@ def test_policy_email_without_a_verified_source_is_not_drafted(db, model):
         d = await op.details(id)
         assert d.ticket.status is TicketStatus.WAITING
         assert d.proposal.context == {"citations": [], "missing_source": True}
-        assert d.proposal.actions[-1].payload["body"] == ""
+        assert d.proposal.actions[-1].args["body"] == ""
         with pytest.raises(Invalid):
             await op.approve(id, 1, "")
         await op.approve(id, 1, "Written by the operator")
@@ -307,6 +307,20 @@ def test_no_source_needed_for_shipment_status(db):
     async def body(op, id, _):
         d = await op.details(id)
         assert d.proposal.context == {"citations": [], "missing_source": False}
-        assert d.proposal.actions[-1].payload["body"] == "draft"
+        assert d.proposal.actions[-1].args["body"] == "draft"
 
     scenario(db, NoCitation("shipment_status", 1045, []), "09-where-is-my-parcel", body)
+
+
+def test_a_ticket_another_worker_is_executing_is_not_marked_as_failed(db, monkeypatch):
+    async def body(op, id, _):
+        async def busy(*_):
+            raise cs.Busy("taken")
+
+        monkeypatch.setattr(op.approvals, "execute", busy)
+        await op.approve(id, 1, "ok")
+        ticket = (await op.details(id)).ticket
+        assert (ticket.status, ticket.error) == (TicketStatus.WAITING, None)
+        assert new_refunds(db) == [] and emails(db) == []
+
+    scenario(db, FakeModel(), "01-small-shoes", body)

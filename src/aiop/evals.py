@@ -111,7 +111,7 @@ def check_case(
     if proposal is None:
         checks["proposal"] = details.ticket.error or "no proposal was created"
         return checks
-    actions = {a.kind: a.payload for a in proposal.actions}
+    actions = {a.kind: a.args for a in proposal.actions}
 
     if "items" in case:
         acted = actions.get("refund") or actions.get("open_complaint") or {}
@@ -154,10 +154,10 @@ async def run_case(
             email = ""
             judge_cost: float | None = 0.0
             if details.proposal:
-                email = details.proposal.actions[-1].payload["body"]
+                email = details.proposal.actions[-1].args["body"]
             if email:
                 state = await op._state(id)
-                proposal_actions = {a.kind: a.payload for a in details.proposal.actions}
+                proposal_actions = {a.kind: a.args for a in details.proposal.actions}
                 facts = reply_facts(
                     state,
                     state.get("item_ids"),

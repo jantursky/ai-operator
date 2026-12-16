@@ -19,7 +19,8 @@ from mcp import ClientSession
 
 from aiop import trace
 from aiop.knowledge import Index
-from countersign import Action, Countersign, Handler, Refused, Status
+from aiop.approvals import Approvals, Handler
+from langgraph_countersign import Action, Refused, Status
 
 from .compose import compose, reply_facts
 from .model import Model
@@ -84,7 +85,7 @@ def build_actions(
             )
         )
     # Last: if the shop refuses the action before it, the email claiming it must not go out.
-    actions.append(Action("send_email", {"to": state["sender"], "body": body}))
+    actions.append(Action("send_email", {"to": state["sender"], "body": body}, editable=("body",)))
     return actions
 
 
@@ -92,7 +93,7 @@ def build_graph(
     model: Model,
     index: Index,
     session: ClientSession,
-    approvals: Countersign,
+    approvals: Approvals,
     checkpointer: Any,
     log: Log = lambda _: None,
 ):
@@ -167,7 +168,8 @@ def build_graph(
         log("6 propose")
         amount = state.get("eligibility", {}).get("amount_cents")
         actions = build_actions(state, state["draft"], state.get("item_ids"), amount)
-        await approvals.propose(state["ticket_id"], actions, state["context"])
+        title = " + ".join(a.kind for a in actions)
+        await approvals.propose(state["ticket_id"], actions, title=title, context=state["context"])
         return {}
 
     async def approval(state: State) -> State:

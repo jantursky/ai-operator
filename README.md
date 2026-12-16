@@ -65,7 +65,7 @@ The model reads the message and writes text. Whether a return is allowed, which 
 | `src/aiop/agent` | LangGraph graph, prompts, model adapter |
 | `src/aiop/mcp` | MCP server over the shop |
 | `src/aiop/shop` | Fake shop on SQLite: orders, shipments, refunds, complaints |
-| `src/countersign` | The approval layer. No imports from the rest of the app |
+| `src/aiop/approvals.py` | Human approvals, built on [langgraph-countersign](https://github.com/jantursky/countersign) |
 | `knowledge` | Terms, complaints policy and FAQ the agent cites |
 | `evals` | Test tickets and judge calibration cases |
 | `web` | Vue 3 + TypeScript UI |
@@ -118,6 +118,7 @@ uv run pytest
 
 uv run aiop run tickets/01-small-shoes.txt   # one ticket in the terminal
 uv run aiop reset                            # reseed the shop, delete all tickets
+uv run aiop migrate                          # once, for a database from before langgraph-countersign
 ```
 
 Any OpenAI-compatible provider with tool calling can be used through `OPENAI_BASE_URL` and `AIOP_MODEL`. Citations also need an embeddings endpoint.

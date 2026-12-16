@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-import countersign as cs
+import langgraph_countersign as cs
 from aiop.shop.service import AUTO_REFUND_LIMIT_CENTS
 
 if TYPE_CHECKING:
@@ -28,18 +28,18 @@ class Rules(BaseModel):
     reject: bool = False
     escalate: bool = False
 
-    def allows(self, outcome: str | None, proposal: cs.Proposal) -> bool:
+    def allows(self, outcome: str | None, proposal: cs.Approval) -> bool:
         if proposal.status is not cs.Status.PENDING or proposal.context.get("missing_source"):
             return False
         email = next((a for a in proposal.actions if a.kind == "send_email"), None)
-        if email is None or not email.payload.get("body", "").strip():
+        if email is None or not email.args.get("body", "").strip():
             return False
 
         kinds = {a.kind for a in proposal.actions}
         # Decided by what would actually be executed, not only by the outcome label.
         if "refund" in kinds:
             amount = sum(
-                a.payload["expected_amount_cents"] for a in proposal.actions if a.kind == "refund"
+                a.args["expected_amount_cents"] for a in proposal.actions if a.kind == "refund"
             )
             return outcome == "refund" and self.refund and amount <= self.refund_max_cents
         if "open_complaint" in kinds:

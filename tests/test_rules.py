@@ -1,18 +1,21 @@
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
-import countersign as cs
+import langgraph_countersign as cs
 from aiop.rules import PostgresRulesStore, Rules
 from aiop.tickets import TicketStatus
 from test_api import client, db  # noqa: F401  (fixtures)
-from test_countersign import DSN
+from postgres import DSN
 from test_graph import FakeModel, NoCitation, emails, new_refunds, scenario
 
 
 def proposal(*actions, **context):
-    return cs.Proposal("p", actions, context=context)
+    return cs.Approval(
+        id="p", title="p", actions=actions, context=context, created_at=datetime.now(UTC)
+    )
 
 
 def email(body="Hello"):
@@ -88,7 +91,7 @@ def run(db, rules, body, model=None):  # noqa: F811
 def test_allowed_refund_runs_without_a_human(db):  # noqa: F811
     async def body(op, id, _):
         d = await op.details(id)
-        assert (d.ticket.status, d.proposal.approved_by) == (TicketStatus.DONE, "rule")
+        assert (d.ticket.status, d.proposal.decided_by) == (TicketStatus.DONE, "rule")
         assert new_refunds(db) == [(1042, 8900)] and len(emails(db)) == 1
 
     run(db, Rules(refund=True, refund_max_cents=10_000), body)
@@ -124,7 +127,7 @@ def test_changing_rules_does_not_release_waiting_tickets(db):  # noqa: F811
 def test_human_approval_is_recorded_as_human(db):  # noqa: F811
     async def body(op, id, _):
         await op.approve(id, 1, "ok")
-        assert (await op.details(id)).proposal.approved_by == "human"
+        assert (await op.details(id)).proposal.decided_by == "human"
 
     run(db, Rules(), body)
 

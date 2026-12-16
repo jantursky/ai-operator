@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 from aiop.agent.model import OpenAIModel
 from aiop.knowledge import Index, MemoryIndex, OpenAIEmbedder, load_passages
+from aiop.migrate import MigrationError, migrate
 from aiop.runner import clear_database, database_url, describe, memory_operator
 from aiop.shop import seed
 from aiop.shop.db import db_path
@@ -46,7 +47,7 @@ async def run_ticket(sample: Sample, index: Index) -> str:
             if details.ticket.status is not TicketStatus.WAITING:
                 raise RuntimeError(details.ticket.error)
             proposal = details.proposal
-            body = proposal.actions[-1].payload["body"]
+            body = proposal.actions[-1].args["body"]
             if proposal.context.get("missing_source"):
                 raise RuntimeError("no verified source for the reply, an operator has to write it")
             print(f"\n--- reply ---\n{body}\n\n--- auto-approved")
@@ -89,11 +90,22 @@ def reset() -> None:
         print(f"Postgres not cleared ({describe(e)})")
 
 
+def migrate_approvals() -> int:
+    try:
+        count = migrate(database_url())
+    except MigrationError as e:
+        print(e)
+        return 1
+    print(f"copied {count} approvals")
+    return 0
+
+
 def main() -> None:
     load_dotenv(".env")
     parser = argparse.ArgumentParser(prog="aiop")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("reset", help="reseed the fake shop and delete all tickets and approvals")
+    sub.add_parser("migrate", help="copy approvals from the pre-langgraph-countersign table")
     serve = sub.add_parser("serve", help="start the operator UI")
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument(
@@ -111,6 +123,8 @@ def main() -> None:
     ev.add_argument("--only", default="", help="run only cases whose id or tags contain this")
     args = parser.parse_args()
 
+    if args.command == "migrate":
+        raise SystemExit(migrate_approvals())
     if args.command == "reset":
         reset()
         return

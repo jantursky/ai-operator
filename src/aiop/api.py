@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-import countersign as cs
+import langgraph_countersign as cs
 from aiop import evals, trace
 from aiop.agent.model import OpenAIModel
 from aiop.cli import read_ticket
@@ -158,6 +158,7 @@ def create_app(factory: OperatorFactory = _default_factory) -> FastAPI:
 
     app.add_exception_handler(cs.NotFound, error_handler(404))
     app.add_exception_handler(cs.Conflict, error_handler(409))
+    app.add_exception_handler(cs.InvalidEdit, error_handler(422))
     app.add_exception_handler(Invalid, error_handler(422))
 
     def op() -> Operator:
@@ -169,10 +170,10 @@ def create_app(factory: OperatorFactory = _default_factory) -> FastAPI:
         proposal = d.proposal and ProposalOut(
             status=d.proposal.status,
             version=d.proposal.version,
-            actions=[ActionOut(kind=a.kind, payload=a.payload) for a in d.proposal.actions],
+            actions=[ActionOut(kind=a.kind, payload=a.args) for a in d.proposal.actions],
             citations=d.proposal.context.get("citations", []),
             missing_source=d.proposal.context.get("missing_source", False),
-            approved_by=d.proposal.approved_by,
+            approved_by=d.proposal.decided_by,
             reason=d.proposal.reason,
             error=d.proposal.error,
         )

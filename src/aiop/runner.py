@@ -17,11 +17,12 @@ from langgraph.types import Command
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-import countersign as cs
-from aiop import trace
+import langgraph_countersign as cs
+from aiop import migrate, trace
 from aiop.agent.compose import compose, reply_facts
 from aiop.agent.graph import build_actions, build_graph, call_tool
 from aiop.agent.model import Model
+from aiop.approvals import Approvals
 from aiop.knowledge import Index, OpenAIEmbedder, PgVectorIndex, load_passages
 from aiop.rules import MemoryRulesStore, PostgresRulesStore, RulesStore
 from aiop.tickets import (
@@ -39,10 +40,15 @@ def database_url() -> str:
     return os.environ.get("AIOP_DATABASE_URL") or DEFAULT_DATABASE_URL
 
 
-def describe(e: BaseException) -> str:
+def unwrap(e: BaseException) -> BaseException:
     # The MCP client runs in task groups, which wrap the real error in ExceptionGroups.
     while isinstance(e, BaseExceptionGroup) and len(e.exceptions) == 1:
         e = e.exceptions[0]
+    return e
+
+
+def describe(e: BaseException) -> str:
+    e = unwrap(e)
     return f"{type(e).__name__}: {e}"
 
 
@@ -66,7 +72,7 @@ class Invalid(Exception):
 @dataclass
 class Details:
     ticket: Ticket
-    proposal: cs.Proposal | None
+    proposal: cs.Approval | None
     outcome: str | None
     reason: str | None
     order_items: list[dict[str, Any]]
@@ -79,7 +85,7 @@ class Operator:
         index: Index,
         shop_db: Path,
         tickets: TicketStore,
-        approvals: cs.Countersign,
+        approvals: Approvals,
         checkpointer: Any,
         rules: RulesStore,
         echo: Callable[[str], None] = lambda _: None,
@@ -116,7 +122,7 @@ class Operator:
                     if spans:
                         await self.tickets.add_spans(id, spans)
 
-    async def _proposal(self, id: str) -> cs.Proposal | None:
+    async def _proposal(self, id: str) -> cs.Approval | None:
         try:
             return await self.approvals.get(id)
         except cs.NotFound:
@@ -171,6 +177,9 @@ class Operator:
                 elif snapshot.next:
                     await graph.ainvoke(None, config)
         except Exception as e:
+            if isinstance(unwrap(e), cs.Busy):
+                # Another worker is executing this approval and will record how it ended.
+                return
             error = describe(e)
             log(f"  error: {error}")
 
@@ -222,11 +231,12 @@ class Operator:
             raise Invalid("The email cannot be empty.")
         current = await self.approvals.get(id)
         # The reviewer supplies text only. Recipient and refund arguments come from the proposal.
-        edited = [
-            cs.Action(a.kind, {**a.payload, "body": email_body}) if a.kind == "send_email" else a
-            for a in current.actions
-        ]
-        await self.approvals.approve(id, version=version, edited=edited, by="human")
+        edits = {
+            index: {"body": email_body}
+            for index, a in enumerate(current.actions)
+            if a.kind == "send_email"
+        }
+        await self.approvals.approve(id, version=version, edits=edits, by="human")
         await self.advance(id)
 
     async def reject(self, id: str, version: int, reason: str) -> None:
@@ -286,7 +296,7 @@ async def memory_operator(
         index,
         shop_db,
         MemoryTicketStore(),
-        cs.Countersign(cs.MemoryStore()),
+        Approvals(cs.MemoryStore()),
         InMemorySaver(),
         MemoryRulesStore(),
         **kwargs,
@@ -299,6 +309,11 @@ async def postgres_operator(model: Model, shop_db: Path, url: str) -> AsyncItera
     from psycopg.rows import dict_row
     from psycopg_pool import AsyncConnectionPool
 
+    if pending := await asyncio.to_thread(migrate.unmigrated, url):
+        raise RuntimeError(
+            f"{pending} approvals are still in the old table. Run `aiop migrate` first."
+        )
+    store: cs.PostgresStore | None = None
     pool = AsyncConnectionPool(
         url,
         open=False,
@@ -307,17 +322,18 @@ async def postgres_operator(model: Model, shop_db: Path, url: str) -> AsyncItera
     try:
         await pool.open(wait=True, timeout=5)
         tickets = PostgresTicketStore(pool)
-        store = cs.PostgresStore(pool)
+        store = await asyncio.to_thread(cs.PostgresStore, url)
         checkpointer = AsyncPostgresSaver(pool)
         await tickets.setup()
-        await store.setup()
         await checkpointer.setup()
         rules = PostgresRulesStore(pool)
         await rules.setup()
         index = PgVectorIndex(pool, OpenAIEmbedder())
         await index.sync(load_passages())
-        yield Operator(model, index, shop_db, tickets, cs.Countersign(store), checkpointer, rules)
+        yield Operator(model, index, shop_db, tickets, Approvals(store), checkpointer, rules)
     finally:
+        if store is not None:
+            store.close()
         await pool.close()
 
 
@@ -325,7 +341,7 @@ async def clear_database(url: str) -> None:
     import psycopg
 
     tables = [
-        "tickets", "operator_rules", "countersign_proposals", "checkpoints", "checkpoint_blobs", "checkpoint_writes",
+        "tickets", "operator_rules", "countersign_proposals", "countersign_approvals", "checkpoints", "checkpoint_blobs", "checkpoint_writes",
     ]
     async with await psycopg.AsyncConnection.connect(url, connect_timeout=3) as conn:
         for table in tables:

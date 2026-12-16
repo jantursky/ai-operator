@@ -21,6 +21,7 @@ dependencies = [
     { name = "langchain-openai" },
     { name = "langgraph" },
     { name = "langgraph-checkpoint-postgres" },
+    { name = "langgraph-countersign", extra = ["postgres"] },
     { name = "mcp" },
     { name = "psycopg", extra = ["binary"] },
     { name = "psycopg-pool" },
@@ -40,6 +41,7 @@ requires-dist = [
     { name = "langchain-openai", specifier = ">=1,<2" },
     { name = "langgraph", specifier = ">=1,<2" },
     { name = "langgraph-checkpoint-postgres", specifier = ">=3,<4" },
+    { name = "langgraph-countersign", extras = ["postgres"], specifier = ">=1,<2" },
     { name = "mcp", specifier = ">=1.20,<2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "psycopg-pool", specifier = ">=3.2,<4" },
@@ -777,6 +779,25 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a4/0c/4fb4b960ea31a77f8f2bf53ca8d0ef7a561a97d5753923a34dc372e56526/langgraph_checkpoint_postgres-3.3.0.tar.gz", hash = "sha256:2c32417f477bd3cc2ec6bef3cb431e80ddb27efcc6980ca32fc887d54e0e854b", size = 153822, upload-time = "2026-12-10T17:27:04.355Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/07/c8/7a217a3143305fe1fbb539d51dce9c6484bc8cd0e359169a3f9a369934be/langgraph_checkpoint_postgres-3.3.0-py3-none-any.whl", hash = "sha256:e53af9d85a5164ce70de8f5937edd8c68371d74eee1e1b8d64dbff7d2ad00249", size = 56290, upload-time = "2026-12-10T17:27:03.335Z" },
+]
+
+[[package]]
+name = "langgraph-countersign"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "langgraph" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/46/65/a019fd7b073345932798753305b4b759100a61bc682a36a3cc0251ac9cb9/langgraph_countersign-1.0.0.tar.gz", hash = "sha256:84103980faf60b4b887a428e081d9be94ebbdb7359a792381e60dc907712d1c7", size = 21382, upload-time = "2026-12-16T12:55:51.321Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/85/4b/11665a1ede15c29042cc0272cf139c5ce78b3f2bb647b29da580a7c16e4c/langgraph_countersign-1.0.0-py3-none-any.whl", hash = "sha256:ea54a83c38db5ca3b562fb3149f4e497c794afe98fb4a7ed8de5337d608ef4e8", size = 27303, upload-time = "2026-12-16T12:55:50.224Z" },
+]
+
+[package.optional-dependencies]
+postgres = [
+    { name = "psycopg", extra = ["binary"] },
+    { name = "psycopg-pool" },
 ]
 
 [[package]]

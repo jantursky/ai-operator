@@ -8,7 +8,7 @@ from aiop.agent.compose import verified
 from aiop.agent.model import Citation
 from aiop.knowledge import MemoryIndex, Passage, PgVectorIndex, load_passages
 from aiop.shop import service
-from test_countersign import DSN
+from postgres import DSN
 
 PASSAGES = [
     Passage("a#cats", "A", "Cats", "Cats are small."),
