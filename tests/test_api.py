@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from aiop.api import create_app
 from aiop.runner import memory_operator
 from aiop.shop import seed
-from test_graph import FakeModel, emails, new_refunds
+from test_graph import FakeModel, emails, fake_index, new_refunds
 
 
 @pytest.fixture
@@ -18,7 +18,7 @@ def db(tmp_path):
 
 @pytest.fixture
 def client(db):
-    app = create_app(lambda: memory_operator(FakeModel(), db))
+    app = create_app(lambda: memory_operator(FakeModel(), fake_index(), db))
     with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client
 
@@ -39,6 +39,7 @@ def test_approve(client, db, emma):
     ticket = client.get(f"/api/tickets/{emma}").json()
     assert ticket["status"] == "waiting"
     assert [a["kind"] for a in ticket["proposal"]["actions"]] == ["refund", "send_email"]
+    assert ticket["proposal"]["citations"] and not ticket["proposal"]["missing_source"]
     assert new_refunds(db) == [] and emails(db) == []
 
     response = client.post(f"/api/tickets/{emma}/approve", json={"version": 1, "email_body": "Hi"})

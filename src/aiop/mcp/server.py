@@ -67,6 +67,30 @@ def create_refund(
 
 
 @server.tool()
+def check_complaint_eligibility(
+    order_id: int, item_ids: list[int], customer_email: str, received_on: date
+) -> dict[str, Any]:
+    """Check whether a warranty complaint can be opened for the given items. Read-only."""
+    return _call(
+        service.check_complaint_eligibility, order_id, item_ids, customer_email, received_on
+    )
+
+
+@server.tool()
+def create_complaint(
+    order_id: int,
+    item_ids: list[int],
+    customer_email: str,
+    idempotency_key: str,
+    received_on: date,
+) -> dict[str, Any]:
+    """Open a warranty complaint for the given items. All rules are re-checked by the shop."""
+    return _call(
+        service.create_complaint, order_id, item_ids, customer_email, idempotency_key, received_on
+    )
+
+
+@server.tool()
 def send_email(to: str, body: str, idempotency_key: str) -> dict[str, Any]:
     """Send an email to a customer (fake outbox)."""
     return _call(service.send_email, to, body, idempotency_key)

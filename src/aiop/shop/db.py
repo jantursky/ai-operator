@@ -33,6 +33,15 @@ CREATE TABLE refunds (
     amount_cents    INTEGER NOT NULL CHECK (amount_cents > 0),
     idempotency_key TEXT NOT NULL UNIQUE
 );
+CREATE TABLE complaints (
+    id              INTEGER PRIMARY KEY,
+    order_id        INTEGER NOT NULL REFERENCES orders(id),
+    idempotency_key TEXT NOT NULL UNIQUE
+);
+CREATE TABLE complaint_items (
+    complaint_id  INTEGER NOT NULL REFERENCES complaints(id),
+    order_item_id INTEGER NOT NULL UNIQUE REFERENCES order_items(id)
+);
 CREATE TABLE emails (
     id              INTEGER PRIMARY KEY,
     recipient       TEXT NOT NULL,

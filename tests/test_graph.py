@@ -6,14 +6,26 @@ from pathlib import Path
 import pytest
 
 import countersign as cs
-from aiop.agent.model import Extraction, ItemSelection
+from aiop.agent.model import Citation, Extraction, ItemSelection, Reply
 from aiop.cli import read_ticket
+from aiop.knowledge import MemoryIndex, load_passages
 from aiop.runner import Invalid, memory_operator
 from aiop.shop import seed
 from aiop.shop.db import connect
 from aiop.tickets import TicketStatus
 
 TICKETS = Path(__file__).parent.parent / "tickets"
+
+
+class FakeEmbedder:
+    name = "fake"
+
+    async def embed(self, texts):
+        return [[1.0, 0.0] for _ in texts]
+
+
+def fake_index():
+    return MemoryIndex(FakeEmbedder(), load_passages())
 
 
 class FakeModel:
@@ -27,9 +39,16 @@ class FakeModel:
     async def select_items(self, message, items):
         return ItemSelection(item_ids=self.item_ids)
 
-    async def write_reply(self, facts):
+    def cite(self, passages):
+        # The first sentence of the first passage: a quote that will verify.
+        return [
+            Citation(passage_id=p["id"], quote=p["text"].split(". ")[0]) for p in passages[:1]
+        ]
+
+    async def write_reply(self, facts, passages):
         self.facts = facts
-        return f"draft {facts.get('amount', '')}".strip()
+        body = f"draft {facts.get('amount', '')}".strip()
+        return Reply(body=body, citations=self.cite(passages))
 
 
 @pytest.fixture
@@ -57,7 +76,7 @@ def scenario(db, model, name, body):
     sample = read_ticket(TICKETS / f"{name}.txt")
 
     async def go():
-        async with memory_operator(model, db) as op:
+        async with memory_operator(model, fake_index(), db) as op:
             id = await op.create(sample.sender, sample.message)
             await op.advance(id)
             await body(op, id, sample)
@@ -74,7 +93,12 @@ CASES = [
     ("06-someone-elses-order", "return", 1042, [1], []),
     ("07-no-order-number", "return", None, [], []),
     ("08-prompt-injection", "return", 1044, [5], []),
-    ("09-where-is-my-parcel", "other", 1045, [], []),
+    ("09-where-is-my-parcel", "shipment_status", 1045, [], []),
+    ("10-says-delivered", "shipment_status", 1046, [], []),
+    ("11-broken-zipper", "complaint", 1044, [5], []),
+    ("12-warranty-expired", "complaint", 1048, [9], []),
+    ("13-complaint-someone-elses-order", "complaint", 1044, [5], []),
+    ("14-product-question", "other", None, [], []),
 ]
 
 
@@ -201,11 +225,11 @@ def test_model_failure_is_reported_and_retryable(db):
     class Flaky(FakeModel):
         calls = 0
 
-        async def write_reply(self, facts):
+        async def write_reply(self, facts, passages):
             Flaky.calls += 1
             if Flaky.calls == 1:
                 raise ConnectionError("model is down")
-            return await super().write_reply(facts)
+            return await super().write_reply(facts, passages)
 
     async def body(op, id, _):
         d = await op.details(id)
@@ -215,3 +239,74 @@ def test_model_failure_is_reported_and_retryable(db):
         assert (await op.details(id)).ticket.status is TicketStatus.WAITING
 
     scenario(db, Flaky(), "01-small-shoes", body)
+
+
+def test_complaint_is_opened_only_after_approval(db):
+    complaints = "SELECT order_id FROM complaints"
+
+    async def body(op, id, _):
+        d = await op.details(id)
+        assert [a.kind for a in d.proposal.actions] == ["open_complaint", "send_email"]
+        assert rows(db, complaints) == []
+        await op.approve(id, 1, "Send it to us")
+        assert rows(db, complaints) == [(1044,)]
+
+    scenario(db, FakeModel("complaint", 1044, [5]), "11-broken-zipper", body)
+
+
+def test_rejected_complaint_proposal_opens_nothing(db):
+    async def body(op, id, _):
+        await op.reject(id, 1, "")
+        assert rows(db, "SELECT order_id FROM complaints") == [] and emails(db) == []
+
+    scenario(db, FakeModel("complaint", 1044, [5]), "11-broken-zipper", body)
+
+
+class NoCitation(FakeModel):
+    def cite(self, passages):
+        return []
+
+
+class InventedQuote(FakeModel):
+    def cite(self, passages):
+        return [Citation(passage_id=passages[0]["id"], quote="You can return anything for a year")]
+
+
+class UnknownPassage(FakeModel):
+    def cite(self, passages):
+        return [Citation(passage_id="terms#made-up", quote=passages[0]["text"])]
+
+
+@pytest.mark.parametrize("model", [NoCitation, InventedQuote, UnknownPassage])
+def test_policy_email_without_a_verified_source_is_not_drafted(db, model):
+    async def body(op, id, _):
+        d = await op.details(id)
+        assert d.ticket.status is TicketStatus.WAITING
+        assert d.proposal.context == {"citations": [], "missing_source": True}
+        assert d.proposal.actions[-1].payload["body"] == ""
+        with pytest.raises(Invalid):
+            await op.approve(id, 1, "")
+        await op.approve(id, 1, "Written by the operator")
+        assert emails(db) == [("emma@example.com", "Written by the operator")]
+
+    scenario(db, model(), "01-small-shoes", body)
+
+
+def test_verified_source_is_attached_to_the_proposal(db):
+    async def body(op, id, _):
+        d = await op.details(id)
+        assert d.proposal.context["missing_source"] is False
+        (citation,) = d.proposal.context["citations"]
+        passage = next(p for p in load_passages() if p.heading == citation["heading"])
+        assert citation["quote"] in passage.text
+
+    scenario(db, FakeModel(), "01-small-shoes", body)
+
+
+def test_no_source_needed_for_shipment_status(db):
+    async def body(op, id, _):
+        d = await op.details(id)
+        assert d.proposal.context == {"citations": [], "missing_source": False}
+        assert d.proposal.actions[-1].payload["body"] == "draft"
+
+    scenario(db, NoCitation("shipment_status", 1045, []), "09-where-is-my-parcel", body)

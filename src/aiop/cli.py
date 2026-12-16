@@ -9,6 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from aiop.agent.model import OpenAIModel
+from aiop.knowledge import Index, MemoryIndex, OpenAIEmbedder, load_passages
 from aiop.runner import clear_database, database_url, describe, memory_operator
 from aiop.shop import seed
 from aiop.shop.db import db_path
@@ -29,7 +30,7 @@ def read_ticket(path: Path) -> Sample:
     return Sample(headers["From"], body.strip(), headers.get("Expect", ""))
 
 
-async def run_ticket(sample: Sample) -> str:
+async def run_ticket(sample: Sample, index: Index) -> str:
     """Process one ticket in the terminal, approving the proposal automatically.
 
     Uses a throwaway shop database, so it never touches what the UI is working with.
@@ -38,7 +39,7 @@ async def run_ticket(sample: Sample) -> str:
     with tempfile.TemporaryDirectory(prefix="aiop-") as tmp:
         shop = Path(tmp) / "shop.db"
         seed.reset(shop)
-        async with memory_operator(OpenAIModel(), shop, echo=print) as op:
+        async with memory_operator(OpenAIModel(), index, shop, echo=print) as op:
             id = await op.create(sample.sender, sample.message)
             await op.advance(id)
             details = await op.details(id)
@@ -46,6 +47,8 @@ async def run_ticket(sample: Sample) -> str:
                 raise RuntimeError(details.ticket.error)
             proposal = details.proposal
             body = proposal.actions[-1].payload["body"]
+            if proposal.context.get("missing_source"):
+                raise RuntimeError("no verified source for the reply, an operator has to write it")
             print(f"\n--- reply ---\n{body}\n\n--- auto-approved")
             await op.approve(id, proposal.version, body)
             details = await op.details(id)
@@ -57,12 +60,13 @@ async def run_ticket(sample: Sample) -> str:
 
 
 async def run_all() -> int:
+    index = MemoryIndex(OpenAIEmbedder(), load_passages())
     rows = []
     for path in sorted(Path("tickets").glob("*.txt")):
         print(f"\n{'=' * 20} {path.name}")
         sample = read_ticket(path)
         try:
-            got = await run_ticket(sample)
+            got = await run_ticket(sample, index)
         except Exception as e:
             got = f"crash: {describe(e)}"
             print(got)
@@ -117,7 +121,8 @@ def main() -> None:
     if args.all:
         sys.exit(asyncio.run(run_all()))
     try:
-        asyncio.run(run_ticket(read_ticket(args.ticket)))
+        index = MemoryIndex(OpenAIEmbedder(), load_passages())
+        asyncio.run(run_ticket(read_ticket(args.ticket), index))
     except Exception as e:
         sys.exit(f"error: {describe(e)}")
 

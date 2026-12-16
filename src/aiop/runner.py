@@ -18,8 +18,10 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 import countersign as cs
-from aiop.agent.graph import build_actions, build_graph, call_tool, reply_facts
+from aiop.agent.compose import compose, reply_facts
+from aiop.agent.graph import build_actions, build_graph, call_tool
 from aiop.agent.model import Model
+from aiop.knowledge import Index, OpenAIEmbedder, PgVectorIndex, load_passages
 from aiop.tickets import (
     MemoryTicketStore,
     PostgresTicketStore,
@@ -72,6 +74,7 @@ class Operator:
     def __init__(
         self,
         model: Model,
+        index: Index,
         shop_db: Path,
         tickets: TicketStore,
         approvals: cs.Countersign,
@@ -79,6 +82,7 @@ class Operator:
         echo: Callable[[str], None] = lambda _: None,
     ) -> None:
         self.model = model
+        self.index = index
         self.shop_db = shop_db
         self.tickets = tickets
         self.approvals = approvals
@@ -114,7 +118,9 @@ class Operator:
         error = None
         try:
             async with shop_session(self.shop_db) as session:
-                graph = build_graph(self.model, session, self.approvals, self._checkpointer, log)
+                graph = build_graph(
+                    self.model, self.index, session, self.approvals, self._checkpointer, log
+                )
                 snapshot = await graph.aget_state(config)
                 if not snapshot.values:
                     await graph.ainvoke(
@@ -221,16 +227,27 @@ class Operator:
             if problem:
                 raise Invalid(f"The shop will not refund these items: {problem}")
             amount = result["amount_cents"]
-            body = await self.model.write_reply(reply_facts(state, ids, amount))
+            body, context = await compose(self.model, self.index, reply_facts(state, ids, amount))
             await self.approvals.revise(
-                id, version=version, actions=build_actions(state, body, ids, amount)
+                id,
+                version=version,
+                actions=build_actions(state, body, ids, amount),
+                context=context,
             )
 
 
 @asynccontextmanager
-async def memory_operator(model: Model, shop_db: Path, **kwargs: Any) -> AsyncIterator[Operator]:
+async def memory_operator(
+    model: Model, index: Index, shop_db: Path, **kwargs: Any
+) -> AsyncIterator[Operator]:
     yield Operator(
-        model, shop_db, MemoryTicketStore(), cs.Countersign(cs.MemoryStore()), InMemorySaver(), **kwargs
+        model,
+        index,
+        shop_db,
+        MemoryTicketStore(),
+        cs.Countersign(cs.MemoryStore()),
+        InMemorySaver(),
+        **kwargs,
     )
 
 
@@ -253,7 +270,9 @@ async def postgres_operator(model: Model, shop_db: Path, url: str) -> AsyncItera
         await tickets.setup()
         await store.setup()
         await checkpointer.setup()
-        yield Operator(model, shop_db, tickets, cs.Countersign(store), checkpointer)
+        index = PgVectorIndex(pool, OpenAIEmbedder())
+        await index.sync(load_passages())
+        yield Operator(model, index, shop_db, tickets, cs.Countersign(store), checkpointer)
     finally:
         await pool.close()
 

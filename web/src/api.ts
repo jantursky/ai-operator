@@ -11,12 +11,21 @@ export interface TicketSummary {
 
 export type Action =
   | { kind: 'refund'; payload: { order_id: number; item_ids: number[]; expected_amount_cents: number } }
+  | { kind: 'open_complaint'; payload: { order_id: number; item_ids: number[] } }
   | { kind: 'send_email'; payload: { to: string; body: string } }
+
+export interface Citation {
+  document: string
+  heading: string
+  quote: string
+}
 
 export interface Proposal {
   status: 'pending' | 'approved' | 'rejected' | 'executing' | 'done' | 'failed'
   version: number
   actions: Action[]
+  citations: Citation[]
+  missing_source: boolean
   reason: string | null
   error: string | null
 }

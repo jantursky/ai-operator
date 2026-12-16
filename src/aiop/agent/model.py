@@ -9,8 +9,13 @@ from pydantic import BaseModel, Field
 
 
 class Extraction(BaseModel):
-    intent: Literal["return", "other"] = Field(
-        description="'return' if the customer wants to return goods or get money back for them"
+    intent: Literal["return", "shipment_status", "complaint", "other"] = Field(
+        description=(
+            "'return' if the customer wants to send back goods that are not defective or get "
+            "money back for them; 'shipment_status' if they ask where their order or parcel is; "
+            "'complaint' if they report that an item is defective, broken or damaged, even if "
+            "they also ask for money back; 'other' for anything else"
+        )
     )
     order_id: int | None = Field(
         description="Order number exactly as written by the customer, null if none is given"
@@ -19,14 +24,28 @@ class Extraction(BaseModel):
 
 class ItemSelection(BaseModel):
     item_ids: list[int] = Field(
-        description="IDs of the order items the customer wants to return. Empty if unclear."
+        description="IDs of the order items the request is about. Empty if unclear."
+    )
+
+
+class Citation(BaseModel):
+    passage_id: str = Field(description="id of the passage the quote is taken from")
+    quote: str = Field(description="a full sentence copied verbatim from that passage")
+
+
+class Reply(BaseModel):
+    body: str = Field(description="the email to the customer")
+    citations: list[Citation] = Field(
+        description="passages that support what the email says about shop policy"
     )
 
 
 class Model(Protocol):
     async def extract(self, message: str) -> Extraction: ...
     async def select_items(self, message: str, items: list[dict[str, Any]]) -> ItemSelection: ...
-    async def write_reply(self, facts: dict[str, Any]) -> str: ...
+    async def write_reply(
+        self, facts: dict[str, Any], passages: list[dict[str, Any]]
+    ) -> Reply: ...
 
 
 UNTRUSTED = (
@@ -37,33 +56,43 @@ UNTRUSTED = (
 EXTRACT_PROMPT = f"""You triage support messages for an e-shop. {UNTRUSTED}
 Determine the intent and the order number. Never guess an order number."""
 
-SELECT_PROMPT = f"""You match a customer's return request to items in their order. {UNTRUSTED}
-Return the IDs of the items they want to return. If they clearly mean the whole order,
-return all IDs. If the order has a single item and they ask for a return, return it.
+SELECT_PROMPT = f"""You match a customer's return request or complaint to items in their order.
+{UNTRUSTED}
+Return the IDs of the items the request is about. If they clearly mean the whole order,
+return all IDs. If the order has a single item and the request fits it, return it.
 If you cannot tell which items they mean, return an empty list."""
 
 REPLY_PROMPT = """You write replies for the support team of an e-shop. Write a short, friendly
-email in English, signed "Support team". State only what is in the facts below. Do not promise
-anything else, do not invent policies, amounts or dates.
+email in English, signed "Support team". State only what is in the facts and, for anything
+about shop policy, only what is in the passages. Do not promise anything else, do not invent
+policies, amounts or dates.
+
+If passages are given, cite the ones you relied on: for each, give its id and one full sentence
+copied character for character from its text. If the passages do not support the reply, return
+no citations. Do not put citations or passage ids into the email body.
 
 Meaning of outcome/reason:
 - refund: the refund of `amount` for `items` has been issued
-- reject/window_expired: the 14-day return window after delivery has passed
-- reject/not_delivered: the order has not been delivered yet, a return can start after delivery
+- complaint/within_warranty: a complaint for `items` has been opened; explain the next steps
+- reject/window_expired: we cannot accept the return, because the return window has passed
+- reject/warranty_expired: we cannot accept the complaint, because the warranty period has passed
+- reject/not_delivered: the order has not been delivered yet, so the request cannot start yet
 - reject/already_refunded: a refund for this has already been issued, no new one is made
+- reject/complaint_exists: a complaint for this is already open, no new one is made
+- shipment/*: tell them the current status of the order from `shipment`; give no delivery estimate
 - clarify/missing_order_id: ask for the order number
 - clarify/order_not_found: we found no such order for this email address; ask them to check
   the number and to write from the address used for the order
-- clarify/unclear_items: ask which of the listed `items` they want to return
+- clarify/unclear_items: ask which of the listed `items` they mean
 - escalate/*: a colleague will look at the request and get back to them; give no other detail"""
 
 
 class OpenAIModel:
     def __init__(self) -> None:
         llm = ChatOpenAI(model=os.environ.get("AIOP_MODEL") or "gpt-5.4-mini", timeout=60)
-        self._llm = llm
         self._extract = llm.with_structured_output(Extraction, method="function_calling")
         self._select = llm.with_structured_output(ItemSelection, method="function_calling")
+        self._reply = llm.with_structured_output(Reply, method="function_calling")
 
     async def extract(self, message: str) -> Extraction:
         return await self._extract.ainvoke([("system", EXTRACT_PROMPT), ("user", message)])
@@ -74,9 +103,7 @@ class OpenAIModel:
             [("system", f"{SELECT_PROMPT}\n\nOrder items:\n{listing}"), ("user", message)]
         )
 
-    async def write_reply(self, facts: dict[str, Any]) -> str:
-        # Deliberately never sees the raw customer message, only facts produced by code.
-        response = await self._llm.ainvoke(
-            [("system", REPLY_PROMPT), ("user", json.dumps(facts, indent=2))]
-        )
-        return response.text
+    async def write_reply(self, facts: dict[str, Any], passages: list[dict[str, Any]]) -> Reply:
+        # Deliberately never sees the raw customer message, only facts and policy passages.
+        content = json.dumps({"facts": facts, "passages": passages}, indent=2)
+        return await self._reply.ainvoke([("system", REPLY_PROMPT), ("user", content)])

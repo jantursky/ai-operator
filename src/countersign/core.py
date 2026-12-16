@@ -38,6 +38,8 @@ class Proposal:
     reason: str | None = None  # why it was rejected
     error: str | None = None  # why execution failed
     results: tuple[Any, ...] = field(default=())  # one entry per completed action
+    # Shown to the reviewer (evidence, sources, notes). Never executed, not part of the digest.
+    context: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -105,19 +107,36 @@ class Countersign:
             raise NotFound(id)
         return proposal
 
-    async def propose(self, id: str, actions: Sequence[Action]) -> Proposal:
+    async def propose(
+        self, id: str, actions: Sequence[Action], context: Mapping[str, Any] | None = None
+    ) -> Proposal:
         """Create a pending proposal. Calling again with the same id returns the existing one."""
         if not actions:
             raise ValueError("a proposal needs at least one action")
-        return await self._store.insert(Proposal(id=id, actions=tuple(actions)))
+        return await self._store.insert(
+            Proposal(id=id, actions=tuple(actions), context=dict(context or {}))
+        )
 
-    async def revise(self, id: str, *, version: int, actions: Sequence[Action]) -> Proposal:
+    async def revise(
+        self,
+        id: str,
+        *,
+        version: int,
+        actions: Sequence[Action],
+        context: Mapping[str, Any] | None = None,
+    ) -> Proposal:
         """Replace the actions of a pending proposal. It stays pending, at a new version."""
         if not actions:
             raise ValueError("a proposal needs at least one action")
         current = await self._pending(id, version)
         return await self._save(
-            current, replace(current, actions=tuple(actions), version=version + 1)
+            current,
+            replace(
+                current,
+                actions=tuple(actions),
+                context=current.context if context is None else dict(context),
+                version=version + 1,
+            ),
         )
 
     async def approve(

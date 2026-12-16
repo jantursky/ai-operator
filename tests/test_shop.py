@@ -138,3 +138,50 @@ def test_send_email_is_idempotent(db):
         assert conn.execute("SELECT COUNT(*) FROM emails").fetchone()[0] == 1
     with pytest.raises(service.ShopError, match="idempotency_key_reused"):
         service.send_email(db, EMMA, "something else", "k")
+
+
+SOFIA, NOAH = "sofia@example.com", "noah@example.com"
+
+
+@pytest.mark.parametrize(
+    "order,items,email,verdict,reason",
+    [
+        (1044, [5], SOFIA, "eligible", "within_warranty"),
+        (1048, [9], NOAH, "reject", "warranty_expired"),
+        (1045, [6], NOAH, "reject", "not_delivered"),
+        (1046, [7], "mia@example.com", "reject", "already_refunded"),
+    ],
+)
+def test_complaint_verdicts(db, order, items, email, verdict, reason):
+    result = service.check_complaint_eligibility(db, order, items, email, TODAY)
+    assert result == {"verdict": verdict, "reason": reason}
+
+
+@pytest.mark.parametrize(
+    "delivered,received,verdict",
+    [
+        (date(2024, 3, 10), date(2026, 3, 10), "eligible"),
+        (date(2024, 3, 10), date(2026, 3, 11), "reject"),
+        (date(2024, 2, 29), date(2026, 2, 28), "eligible"),
+        (date(2024, 2, 29), date(2026, 3, 1), "reject"),
+    ],
+)
+def test_warranty_boundary(db, delivered, received, verdict):
+    with connect(db) as conn:
+        conn.execute(
+            "UPDATE shipments SET delivered_on = ? WHERE order_id = 1044", (delivered.isoformat(),)
+        )
+    result = service.check_complaint_eligibility(db, 1044, [5], SOFIA, received)
+    assert result["verdict"] == verdict
+
+
+def test_complaint_is_idempotent_and_unique_per_item(db):
+    first = service.create_complaint(db, 1044, [5], SOFIA, "a", TODAY)
+    assert service.create_complaint(db, 1044, [5], SOFIA, "a", TODAY) == first
+    with pytest.raises(service.ShopError, match="complaint_exists"):
+        service.create_complaint(db, 1044, [5], SOFIA, "b", TODAY)
+
+
+def test_complaint_on_someone_elses_order(db):
+    with pytest.raises(service.ShopError, match="^order_not_found$"):
+        service.create_complaint(db, 1044, [5], EMMA, "a", TODAY)

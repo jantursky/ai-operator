@@ -89,6 +89,14 @@ textarea { resize: vertical; display: block; }
 .notice.success { background: #eaf3ee; color: var(--accent); }
 aside .notice { margin: 12px; }
 
+.notice.warning { background: #fbecc8; color: #6e5200; font-size: 13px; }
+.action .notice.warning { margin-top: 10px; }
+.sources { display: flex; flex-direction: column; gap: 10px; }
+.sources h3 { margin-bottom: -2px; }
+.sources figure { margin: 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--line); }
+.sources blockquote { margin: 0; font-size: 14px; }
+.sources figcaption { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
 summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 pre.steps {
   font: 12px/1.6 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere;

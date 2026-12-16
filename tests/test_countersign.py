@@ -107,6 +107,18 @@ def test_propose_is_idempotent(run):
     run(scenario)
 
 
+def test_context_is_kept_for_the_reviewer(run):
+    async def scenario(c, _):
+        id = pid()
+        await c.propose(id, ACTIONS, context={"source": "a"})
+        assert (await c.get(id)).context == {"source": "a"}
+        await c.revise(id, version=1, actions=ACTIONS, context={"source": "b"})
+        approved = await c.approve(id, version=2)
+        assert approved.context == {"source": "b"}
+
+    run(scenario)
+
+
 def test_edits_are_what_gets_executed(run):
     async def scenario(c, _):
         id = pid()

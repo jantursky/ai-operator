@@ -1,0 +1,4 @@
+From: mia@example.com
+Expect: shipment/delivered
+
+Hello, can you check the status of my order 1046? I'm not sure whether it has already arrived at my address.

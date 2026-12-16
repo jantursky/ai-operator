@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { amountWarning } from './amounts'
 import { api, type TicketDetails, type TicketStatus } from './api'
 import StatusBadge from './StatusBadge.vue'
 
@@ -18,6 +19,17 @@ let formVersion: number | null = null
 
 const refund = computed(() => ticket.value?.proposal?.actions.find((a) => a.kind === 'refund'))
 const email = computed(() => ticket.value?.proposal?.actions.find((a) => a.kind === 'send_email'))
+const complaint = computed(() =>
+  ticket.value?.proposal?.actions.find((a) => a.kind === 'open_complaint'),
+)
+const warning = computed(() =>
+  amountWarning(body.value, refund.value?.payload.expected_amount_cents ?? null),
+)
+const approveLabel = computed(() => {
+  if (refund.value) return `Approve: refund ${euros(refund.value.payload.expected_amount_cents)} and send`
+  if (complaint.value) return 'Approve: open complaint and send'
+  return 'Approve and send'
+})
 const pending = computed(() => ticket.value?.proposal?.status === 'pending')
 const itemsChanged = computed(
   () =>
@@ -138,17 +150,42 @@ const euros = (cents: number) => `€${(cents / 100).toFixed(2)}`
         </div>
       </div>
 
+      <div v-if="complaint" class="action">
+        <h4>Open a warranty complaint</h4>
+        <p class="meta">Order {{ complaint.payload.order_id }}</p>
+        <div
+          v-for="item in ticket.order_items.filter((i) => complaint!.payload.item_ids.includes(i.id))"
+          :key="item.id"
+          class="item"
+        >
+          {{ item.name }}
+        </div>
+      </div>
+
       <div v-if="email" class="action">
         <h4>Email to {{ email.payload.to }}</h4>
+        <p v-if="pending && ticket.proposal.missing_source" class="notice warning">
+          The agent found no source in your policies for this reply, so it did not write one.
+          Write the email yourself or reject.
+        </p>
         <textarea v-if="pending" v-model="body" rows="10" :disabled="busy" aria-label="Email text" />
         <pre v-else class="message">{{ email.payload.body }}</pre>
+        <p v-if="pending && warning" class="notice warning" role="status">{{ warning }}</p>
+      </div>
+
+      <div v-if="ticket.proposal.citations.length" class="sources">
+        <h3>Sources</h3>
+        <figure v-for="(c, i) in ticket.proposal.citations" :key="i">
+          <blockquote>{{ c.quote }}</blockquote>
+          <figcaption>{{ c.document }} / {{ c.heading }}</figcaption>
+        </figure>
       </div>
 
       <p v-if="error" class="notice error">{{ error }}</p>
 
       <div v-if="pending && !rejecting" class="buttons">
         <button class="primary" :disabled="busy || itemsChanged || !body.trim()" @click="approve">
-          {{ refund ? `Approve: refund ${euros(refund.payload.expected_amount_cents)} and send` : 'Approve and send' }}
+          {{ approveLabel }}
         </button>
         <button :disabled="busy" @click="rejecting = true">Reject</button>
       </div>

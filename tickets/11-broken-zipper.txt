@@ -1,0 +1,4 @@
+From: sofia@example.com
+Expect: complaint/within_warranty
+
+The zipper on the rain jacket from order 1044 broke after a month, it won't close anymore. What can we do about it?

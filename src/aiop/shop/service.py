@@ -8,6 +8,7 @@ from typing import Any
 from .db import connect
 
 RETURN_WINDOW_DAYS = 14
+WARRANTY_YEARS = 2
 # Cumulative per order, so splitting a return into several requests cannot bypass it.
 AUTO_REFUND_LIMIT_CENTS = 20_000
 
@@ -173,3 +174,96 @@ def send_email(path: Path, to: str, body: str, idempotency_key: str) -> dict[str
         if (row["recipient"], row["body"]) != (to, body):
             raise ShopError("idempotency_key_reused")
         return {"email_id": row["id"]}
+
+
+def _warranty_end(delivered: date) -> date:
+    try:
+        return delivered.replace(year=delivered.year + WARRANTY_YEARS)
+    except ValueError:  # delivered on 29 February
+        return delivered.replace(year=delivered.year + WARRANTY_YEARS, day=28)
+
+
+def _evaluate_complaint(
+    conn: sqlite3.Connection, order_id: int, item_ids: list[int], email: str, received_on: date
+) -> dict[str, Any]:
+    _owned_order(conn, order_id, email)
+    ids = sorted(set(item_ids))
+    if not ids:
+        raise ShopError("no_items")
+    marks = ",".join("?" * len(ids))
+    (found,) = conn.execute(
+        f"SELECT COUNT(*) FROM order_items WHERE order_id = ? AND id IN ({marks})", (order_id, *ids)
+    ).fetchone()
+    if found != len(ids):
+        raise ShopError("item_not_in_order")
+
+    if conn.execute(f"SELECT 1 FROM refund_items WHERE order_item_id IN ({marks})", ids).fetchone():
+        return {"verdict": "reject", "reason": "already_refunded"}
+    if conn.execute(
+        f"SELECT 1 FROM complaint_items WHERE order_item_id IN ({marks})", ids
+    ).fetchone():
+        return {"verdict": "reject", "reason": "complaint_exists"}
+
+    shipment = conn.execute(
+        "SELECT status, delivered_on FROM shipments WHERE order_id = ?", (order_id,)
+    ).fetchone()
+    if shipment["status"] != "delivered":
+        return {"verdict": "reject", "reason": "not_delivered"}
+    if received_on > _warranty_end(date.fromisoformat(shipment["delivered_on"])):
+        return {"verdict": "reject", "reason": "warranty_expired"}
+    return {"verdict": "eligible", "reason": "within_warranty"}
+
+
+def check_complaint_eligibility(
+    path: Path, order_id: int, item_ids: list[int], email: str, received_on: date
+) -> dict[str, Any]:
+    with connect(path) as conn:
+        return _evaluate_complaint(conn, order_id, item_ids, email, received_on)
+
+
+def create_complaint(
+    path: Path,
+    order_id: int,
+    item_ids: list[int],
+    email: str,
+    idempotency_key: str,
+    received_on: date,
+) -> dict[str, Any]:
+    ids = sorted(set(item_ids))
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _owned_order(conn, order_id, email)
+            existing = conn.execute(
+                "SELECT id, order_id FROM complaints WHERE idempotency_key = ?", (idempotency_key,)
+            ).fetchone()
+            if existing:
+                stored = [
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT order_item_id FROM complaint_items WHERE complaint_id = ? ORDER BY 1",
+                        (existing["id"],),
+                    )
+                ]
+                if existing["order_id"] != order_id or stored != ids:
+                    raise ShopError("idempotency_key_reused")
+                conn.execute("ROLLBACK")
+                return {"complaint_id": existing["id"]}
+
+            result = _evaluate_complaint(conn, order_id, ids, email, received_on)
+            if result["verdict"] != "eligible":
+                raise ShopError(result["reason"])
+
+            complaint_id = conn.execute(
+                "INSERT INTO complaints (order_id, idempotency_key) VALUES (?, ?)",
+                (order_id, idempotency_key),
+            ).lastrowid
+            conn.executemany(
+                "INSERT INTO complaint_items VALUES (?, ?)", [(complaint_id, i) for i in ids]
+            )
+            conn.execute("COMMIT")
+            return {"complaint_id": complaint_id}
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise

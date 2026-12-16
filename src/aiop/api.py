@@ -41,10 +41,18 @@ class ActionOut(BaseModel):
     payload: dict[str, Any]
 
 
+class CitationOut(BaseModel):
+    document: str
+    heading: str
+    quote: str
+
+
 class ProposalOut(BaseModel):
     status: cs.Status
     version: int
     actions: list[ActionOut]
+    citations: list[CitationOut]
+    missing_source: bool
     reason: str | None
     error: str | None
 
@@ -140,6 +148,8 @@ def create_app(factory: OperatorFactory = _default_factory) -> FastAPI:
             status=d.proposal.status,
             version=d.proposal.version,
             actions=[ActionOut(kind=a.kind, payload=a.payload) for a in d.proposal.actions],
+            citations=d.proposal.context.get("citations", []),
+            missing_source=d.proposal.context.get("missing_source", False),
             reason=d.proposal.reason,
             error=d.proposal.error,
         )

@@ -25,6 +25,7 @@ ORDERS = [
     (1045, 4, "in_transit", None, [(6, "Hiking backpack 30L", 9900)]),
     (1046, 5, "delivered", 10, [(7, "Fleece gloves", 2900)]),
     (1047, 1, "delivered", 3, [(8, "Down sleeping bag", 24900)]),
+    (1048, 4, "delivered", 800, [(9, "Trekking poles", 5900)]),
 ]
 
 
@@ -32,7 +33,7 @@ def ensure(path: Path) -> None:
     """Seed the database if it does not exist or predates the current schema."""
     if path.exists():
         with connect(path) as conn:
-            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'emails'").fetchone():
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'complaints'").fetchone():
                 return
     reset(path)
 
